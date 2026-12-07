@@ -1,0 +1,8 @@
+.idea
+dist
+.ds_store
+htbacademy2md
+htbacademy2md.exe
+.env
+.env.*
+!.env.example
