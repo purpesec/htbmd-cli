@@ -28,8 +28,12 @@ if (!target) {
   process.exit(1);
 }
 
-// Derive platform package name from main package name (works for both "htbmd" and "@scope/htbmd").
-const platformPkg = `${pkg.name}-${target.suffix}`;
+// Resolve exact platform package name from package.json optionalDependencies
+// (supports scoped binary packages like "@purpesec/htbmd-win32-x64" while keeping main "htbmd" unscoped).
+const optDeps = Object.keys(pkg.optionalDependencies || {});
+const platformPkg =
+  optDeps.find((dep) => dep.endsWith(`-${target.suffix}`)) ||
+  `@purpesec/htbmd-${target.suffix}`;
 const binarySubpath = `${platformPkg}/bin/${target.bin}`;
 
 function resolveBinary() {
@@ -41,7 +45,7 @@ function resolveBinary() {
   }
 
   // 2. Sibling staged package (useful when testing inside npm/staged/)
-  const siblingBin = path.resolve(__dirname, "..", "..", `${path.basename(pkg.name)}-${target.suffix}`, "bin", target.bin);
+  const siblingBin = path.resolve(__dirname, "..", "..", `htbmd-${target.suffix}`, "bin", target.bin);
   if (fs.existsSync(siblingBin)) {
     return siblingBin;
   }

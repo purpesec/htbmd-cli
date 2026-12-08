@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Stages the main `htbmd` npm package and all 6 platform subpackages
- * (Option A: optionalDependencies) from compiled Go binaries in `dist/`.
+ * Stages the main `htbmd` npm package and all 6 scoped platform subpackages
+ * (`@purpesec/htbmd-<os>-<arch>`) from compiled Go binaries in `dist/`.
  *
  * Usage:
- *   node npm/scripts/stage-packages.mjs --version 1.0.0 --dist dist --out npm/staged
- *   node npm/scripts/stage-packages.mjs --version 1.0.0 --dist dist --allow-partial
+ *   node npm/scripts/stage-packages.mjs --version 1.0.1 --dist dist --out npm/staged
+ *   node npm/scripts/stage-packages.mjs --version 1.0.1 --platform-scope @purpesec --dist dist
  */
 
 import fs from "node:fs";
@@ -30,6 +30,7 @@ function parseArgs(argv) {
     dist: path.join(repoRoot, "dist"),
     out: path.join(repoRoot, "npm", "staged"),
     scope: process.env.NPM_SCOPE || "",
+    platformScope: process.env.NPM_PLATFORM_SCOPE || "@purpesec",
     allowPartial: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -42,6 +43,8 @@ function parseArgs(argv) {
       opts.out = path.resolve(argv[++i]);
     } else if (arg === "--scope" && argv[i + 1]) {
       opts.scope = argv[++i];
+    } else if (arg === "--platform-scope" && argv[i + 1]) {
+      opts.platformScope = argv[++i];
     } else if (arg === "--allow-partial") {
       opts.allowPartial = true;
     }
@@ -52,6 +55,9 @@ function parseArgs(argv) {
   }
   if (opts.scope && !opts.scope.startsWith("@")) {
     opts.scope = `@${opts.scope}`;
+  }
+  if (opts.platformScope && !opts.platformScope.startsWith("@")) {
+    opts.platformScope = `@${opts.platformScope}`;
   }
   return opts;
 }
@@ -93,6 +99,7 @@ function copyIfExists(src, dst) {
 const opts = parseArgs(process.argv.slice(2));
 const basePkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "npm", "package.json"), "utf8"));
 const pkgName = opts.scope ? `${opts.scope}/htbmd` : "htbmd";
+const subPrefix = opts.platformScope ? `${opts.platformScope}/htbmd` : pkgName;
 
 fs.rmSync(opts.out, { recursive: true, force: true });
 fs.mkdirSync(opts.out, { recursive: true });
@@ -103,15 +110,12 @@ const missing = [];
 
 for (const t of TARGETS) {
   const suffix = `${t.npmOS}-${t.npmCPU}`;
-  const subName = `${pkgName}-${suffix}`;
+  const subName = `${subPrefix}-${suffix}`;
   optionalDeps[subName] = opts.version;
 
   const srcBin = findBinary(opts.dist, t);
   if (!srcBin) {
     missing.push(suffix);
-    if (!opts.allowPartial) {
-      continue;
-    }
     continue;
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "htbmd",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Hack The Box Academy & Labs interactive CLI/TUI: export modules to Markdown, Base64, and PDF, bulk-dump areas and paths, and inspect terminal progress telemetry.",
   "license": "MIT",
   "bin": {
@@ -27,14 +27,14 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/purpesec/htbmd-cli.git"
+    "url": "git+https://github.com/purpesec/htbmd-cli.git"
   },
   "optionalDependencies": {
-    "htbmd-linux-x64": "1.0.0",
-    "htbmd-linux-arm64": "1.0.0",
-    "htbmd-win32-x64": "1.0.0",
-    "htbmd-win32-arm64": "1.0.0",
-    "htbmd-darwin-x64": "1.0.0",
-    "htbmd-darwin-arm64": "1.0.0"
+    "@purpesec/htbmd-linux-x64": "1.0.1",
+    "@purpesec/htbmd-linux-arm64": "1.0.1",
+    "@purpesec/htbmd-win32-x64": "1.0.1",
+    "@purpesec/htbmd-win32-arm64": "1.0.1",
+    "@purpesec/htbmd-darwin-x64": "1.0.1",
+    "@purpesec/htbmd-darwin-arm64": "1.0.1"
   }
 }
