@@ -19,6 +19,7 @@ type ProgressReport struct {
 	Profile    ProfileSummary  `json:"profile"`
 	MachinesOS []OSProgress    `json:"machinesByOS"`
 	Challenges []ChallengeCat  `json:"challenges"`
+	Sherlocks  []ChallengeCat  `json:"sherlocks,omitempty"`
 	ProLabs    []ProLabEntry   `json:"proLabs"`
 	Activity   []ActivityEntry `json:"recentActivity"`
 	Warnings   []string        `json:"warnings,omitempty"`
@@ -348,17 +349,19 @@ func FetchProgressWithBase(client *http.Client, baseURL string) (ProgressReport,
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		type osEntry struct {
+			Name                 string    `json:"name"`
+			OwnedMachines        flexInt   `json:"owned_machines"`
+			TotalMachines        flexInt   `json:"total_machines"`
+			Owned                flexInt   `json:"owned"`
+			Total                flexInt   `json:"total"`
+			CompletionPercentage flexFloat `json:"completion_percentage"`
+			Percentage           flexFloat `json:"percentage"`
+		}
 		var resp struct {
 			Profile struct {
-				OperatingSystems []struct {
-					Name                 string    `json:"name"`
-					OwnedMachines        flexInt   `json:"owned_machines"`
-					TotalMachines        flexInt   `json:"total_machines"`
-					Owned                flexInt   `json:"owned"`
-					Total                flexInt   `json:"total"`
-					CompletionPercentage flexFloat `json:"completion_percentage"`
-					Percentage           flexFloat `json:"percentage"`
-				} `json:"operating_systems"`
+				MachineOS        []osEntry `json:"machine_os"`
+				OperatingSystems []osEntry `json:"operating_systems"`
 			} `json:"profile"`
 			OS []struct {
 				Name       string    `json:"name"`
@@ -367,12 +370,22 @@ func FetchProgressWithBase(client *http.Client, baseURL string) (ProgressReport,
 				Percentage flexFloat `json:"percentage"`
 			} `json:"os"`
 		}
-		if err := getJSON(client, fmt.Sprintf("%s/user/profile/progress/machines/os/%d", base, userID), "machines by OS", &resp); err != nil {
-			addWarn(err.Error())
+		err := getJSON(client, fmt.Sprintf("%s/user/profile/progress/machines/%d", base, userID), "machines by OS", &resp)
+		if err != nil && strings.Contains(err.Error(), "HTTP 404") {
+			err = getJSON(client, fmt.Sprintf("%s/user/profile/progress/machines/os/%d", base, userID), "machines by OS", &resp)
+		}
+		if err != nil {
+			if !strings.Contains(err.Error(), "HTTP 404") {
+				addWarn(err.Error())
+			}
 			return
 		}
+		rawList := resp.Profile.MachineOS
+		if len(rawList) == 0 {
+			rawList = resp.Profile.OperatingSystems
+		}
 		var out []OSProgress
-		for _, item := range resp.Profile.OperatingSystems {
+		for _, item := range rawList {
 			owned := int(item.OwnedMachines)
 			if owned == 0 {
 				owned = int(item.Owned)
@@ -405,6 +418,43 @@ func FetchProgressWithBase(client *http.Client, baseURL string) (ProgressReport,
 		}
 		mu.Lock()
 		report.MachinesOS = out
+		mu.Unlock()
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var resp struct {
+			Profile struct {
+				ChallengeCategories []struct {
+					Name                 string    `json:"name"`
+					OwnedFlags           flexInt   `json:"owned_flags"`
+					TotalFlags           flexInt   `json:"total_flags"`
+					CompletionPercentage flexFloat `json:"completion_percentage"`
+					Points               flexInt   `json:"points"`
+				} `json:"challenge_categories"`
+			} `json:"profile"`
+		}
+		if err := getJSON(client, fmt.Sprintf("%s/user/profile/progress/sherlocks/%d", base, userID), "Sherlocks", &resp); err != nil {
+			if !strings.Contains(err.Error(), "HTTP 404") {
+				addWarn(err.Error())
+			}
+			return
+		}
+		var out []ChallengeCat
+		for _, c := range resp.Profile.ChallengeCategories {
+			solved := int(c.OwnedFlags)
+			total := int(c.TotalFlags)
+			pct := float64(c.CompletionPercentage)
+			if pct == 0 && total > 0 {
+				pct = float64(solved) * 100 / float64(total)
+			}
+			if c.Name != "" {
+				out = append(out, ChallengeCat{Category: c.Name, Solved: solved, Total: total, Percentage: pct, Points: int(c.Points)})
+			}
+		}
+		mu.Lock()
+		report.Sherlocks = out
 		mu.Unlock()
 	}()
 
@@ -499,7 +549,9 @@ func FetchProgressWithBase(client *http.Client, baseURL string) (ProgressReport,
 			} `json:"profile"`
 		}
 		if err := getJSON(client, fmt.Sprintf("%s/user/profile/activity/%d", base, userID), "recent activity", &resp); err != nil {
-			addWarn(err.Error())
+			if !strings.Contains(err.Error(), "HTTP 404") {
+				addWarn(err.Error())
+			}
 			return
 		}
 		var out []ActivityEntry

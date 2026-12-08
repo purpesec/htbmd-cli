@@ -178,19 +178,63 @@ func RenderLabsDashboard(w io.Writer, r labs.ProgressReport) {
 		}
 	}
 	if len(r.Challenges) > 0 {
-		fmt.Fprintf(w, "\n  %s[ CHALLENGES BY CATEGORY ]%s\n", p.cyn, p.rst)
+		var active []labs.ChallengeCat
+		totalSolved, totalAll := 0, 0
 		for _, ch := range r.Challenges {
+			totalSolved += ch.Solved
+			totalAll += ch.Total
+			if ch.Solved > 0 {
+				active = append(active, ch)
+			}
+		}
+		fmt.Fprintf(w, "\n  %s[ CHALLENGES ]%s %s(%d / %d flags solved)%s\n", p.cyn, p.rst, p.dim, totalSolved, totalAll, p.rst)
+		show := active
+		if len(show) == 0 {
+			show = r.Challenges[:min(len(r.Challenges), 6)]
+		}
+		for _, ch := range show {
 			fmt.Fprintf(w, "  %-14s %s%s%s %5.1f%%  %s(%d / %d solved)%s\n",
 				ch.Category, p.cyn, ProgressBar(ch.Percentage, 20), p.rst,
 				ch.Percentage, p.dim, ch.Solved, ch.Total, p.rst)
 		}
 	}
+	if len(r.Sherlocks) > 0 {
+		var active []labs.ChallengeCat
+		totalSolved, totalAll := 0, 0
+		for _, sh := range r.Sherlocks {
+			totalSolved += sh.Solved
+			totalAll += sh.Total
+			if sh.Solved > 0 {
+				active = append(active, sh)
+			}
+		}
+		fmt.Fprintf(w, "\n  %s[ SHERLOCKS (BLUE TEAM / DFIR) ]%s %s(%d / %d flags solved)%s\n", p.cyn, p.rst, p.dim, totalSolved, totalAll, p.rst)
+		show := active
+		if len(show) == 0 {
+			show = r.Sherlocks[:min(len(r.Sherlocks), 5)]
+		}
+		for _, sh := range show {
+			fmt.Fprintf(w, "  %-14s %s%s%s %5.1f%%  %s(%d / %d solved)%s\n",
+				sh.Category, p.htb, ProgressBar(sh.Percentage, 20), p.rst,
+				sh.Percentage, p.dim, sh.Solved, sh.Total, p.rst)
+		}
+	}
 	if len(r.ProLabs) > 0 {
-		fmt.Fprintf(w, "\n  %s[ PRO LABS ]%s\n", p.cyn, p.rst)
+		var started []labs.ProLabEntry
 		for _, pl := range r.ProLabs {
-			fmt.Fprintf(w, "  %-16s %s%s%s %5.1f%%  %s(%d / %d flags)%s\n",
-				pl.Name, p.pur, ProgressBar(pl.Percentage, 20), p.rst,
-				pl.Percentage, p.dim, pl.OwnedFlags, pl.TotalFlags, p.rst)
+			if pl.OwnedFlags > 0 || pl.Percentage > 0 {
+				started = append(started, pl)
+			}
+		}
+		fmt.Fprintf(w, "\n  %s[ PRO LABS ]%s %s(%d / %d started)%s\n", p.cyn, p.rst, p.dim, len(started), len(r.ProLabs), p.rst)
+		if len(started) == 0 {
+			fmt.Fprintf(w, "  %sNo Pro Labs started yet.%s\n", p.dim, p.rst)
+		} else {
+			for _, pl := range started {
+				fmt.Fprintf(w, "  %-16s %s%s%s %5.1f%%  %s(%d / %d flags)%s\n",
+					pl.Name, p.pur, ProgressBar(pl.Percentage, 20), p.rst,
+					pl.Percentage, p.dim, pl.OwnedFlags, pl.TotalFlags, p.rst)
+			}
 		}
 	}
 	if len(r.Activity) > 0 {
