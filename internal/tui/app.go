@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/purpesec/htbmd-cli/internal/academy"
+	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
 	"github.com/purpesec/htbmd-cli/internal/labs"
 	"github.com/purpesec/htbmd-cli/internal/markdown"
@@ -86,6 +88,13 @@ type dlEventMsg struct {
 
 type dlTickMsg time.Time
 
+type loginEventMsg struct {
+	status string
+	done   bool
+	result auth.LoginResult
+	err    error
+}
+
 type Model struct {
 	width  int
 	height int
@@ -130,10 +139,15 @@ type Model struct {
 	statsReady   bool
 
 	// Config screen
-	cfgEditingField int // 0 = menu, 1 = cookie, 6 = output, 8 = labs token
+	cfgEditingField int // 0 = menu, 2 = cookie, 7 = output, 9 = labs token
 	cfgInput        textinput.Model
 	cfgNotice       string
 	cfgDirtyCookie  bool
+	cfgLoginRunning bool
+	cfgLoginStatus  string
+	cfgLoginCh      chan loginEventMsg
+	cfgLoginCancel  context.CancelFunc
+	browserName     string
 
 	// Live Download screen
 	dlCh           chan dlEventMsg
@@ -194,6 +208,7 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		initialScreen = viewConfig
 	}
 
+	bName, _ := markdown.FindChromiumBrowser()
 	return Model{
 		width:          110,
 		height:         32,
@@ -201,6 +216,7 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		settings:       settings,
 		forcePublic:    forcePublic,
 		pdfEngine:      markdown.DetectPDFEngine(),
+		browserName:    bName,
 		spin:           sp,
 		localMap:       markdown.ScanLocalDownloads(settings.OutputDir),
 		selectedIDs:    make(map[string]bool),
@@ -609,6 +625,47 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statsView.SetContent(msg.content)
 		}
 		m.statsView.GotoTop()
+		return m, nil
+
+	case loginEventMsg:
+		if !msg.done {
+			if msg.status != "" {
+				m.cfgLoginStatus = msg.status
+			}
+			if m.cfgLoginRunning && m.cfgLoginCh != nil {
+				return m, waitLoginEventCmd(m.cfgLoginCh)
+			}
+			return m, nil
+		}
+		m.cfgLoginRunning = false
+		m.cfgLoginStatus = ""
+		if m.cfgLoginCancel != nil {
+			m.cfgLoginCancel()
+			m.cfgLoginCancel = nil
+		}
+		if msg.err != nil {
+			if errors.Is(msg.err, context.Canceled) {
+				m.cfgNotice = "[*] Browser login cancelled."
+			} else {
+				m.cfgNotice = "[!] " + msg.err.Error()
+			}
+			return m, nil
+		}
+		m.settings.Cookies = msg.result.AcademyCookies
+		m.cfgDirtyCookie = true
+		if msg.result.LabsToken != "" {
+			m.settings.LabsToken = msg.result.LabsToken
+		}
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		if msg.result.LabsToken != "" {
+			m.cfgNotice = fmt.Sprintf("[+] Unified SSO OK (%s): Academy @%s + HTB Labs @%s saved! Press [Enter] to continue.",
+				msg.result.BrowserName, msg.result.AcademyUser, msg.result.LabsUser)
+		} else {
+			m.cfgNotice = fmt.Sprintf("[+] Academy OK (@%s) saved! (%s) Press [Enter] to continue.",
+				msg.result.AcademyUser, msg.result.LabsNote)
+		}
 		return m, nil
 
 	case dlTickMsg:
@@ -1049,7 +1106,59 @@ func (m Model) updateStatsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func waitLoginEventCmd(ch <-chan loginEventMsg) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-ch
+		if !ok {
+			return loginEventMsg{done: true, err: errors.New("login channel closed")}
+		}
+		return ev
+	}
+}
+
+func (m *Model) startBrowserLogin() tea.Cmd {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan loginEventMsg, 16)
+	m.cfgLoginRunning = true
+	m.cfgLoginStatus = "Starting browser for HTB unified SSO login..."
+	m.cfgLoginCh = ch
+	m.cfgLoginCancel = cancel
+	m.cfgNotice = ""
+
+	go func() {
+		defer close(ch)
+		res, err := auth.BrowserLogin(ctx, auth.Options{
+			OnStatus: func(s string) {
+				select {
+				case ch <- loginEventMsg{status: s}:
+				default:
+				}
+			},
+		})
+		ch <- loginEventMsg{done: true, result: res, err: err}
+	}()
+
+	return waitLoginEventCmd(ch)
+}
+
 func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.cfgLoginRunning {
+		switch msg.String() {
+		case "ctrl+c":
+			if m.cfgLoginCancel != nil {
+				m.cfgLoginCancel()
+			}
+			return m, tea.Quit
+		case "esc":
+			if m.cfgLoginCancel != nil {
+				m.cfgLoginCancel()
+			}
+			m.cfgLoginStatus = "Cancelling browser login..."
+			return m, nil
+		}
+		return m, nil
+	}
+
 	if m.cfgEditingField != 0 {
 		switch msg.String() {
 		case "ctrl+c":
@@ -1061,7 +1170,7 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			val := strings.TrimSpace(m.cfgInput.Value())
 			switch m.cfgEditingField {
-			case 1:
+			case 2:
 				if val != "" {
 					ck, loadedPath, err := config.NormalizeCookieInput(val)
 					if err != nil {
@@ -1075,13 +1184,13 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						m.cfgNotice = "[+] Cookie updated and saved."
 					}
 				}
-			case 6:
+			case 7:
 				if val != "" {
 					m.settings.OutputDir = config.ExpandHome(config.TrimQuotes(val))
 					m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
 					m.cfgNotice = "[+] Output directory updated."
 				}
-			case 8:
+			case 9:
 				if strings.EqualFold(val, "clear") {
 					m.settings.LabsToken = ""
 					m.cfgNotice = "[*] HTB Labs token cleared."
@@ -1118,12 +1227,15 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searchInput.Focus()
 		return m, nil
 	case "1":
-		m.cfgEditingField = 1
+		cmd := m.startBrowserLogin()
+		return m, cmd
+	case "2":
+		m.cfgEditingField = 2
 		m.cfgInput.SetValue("")
 		m.cfgInput.Placeholder = "Paste htb_academy_session, Cookie-Editor JSON, or .env path..."
 		m.cfgInput.Focus()
 		return m, nil
-	case "2":
+	case "3":
 		idx := 0
 		for i, l := range config.SupportedLanguages {
 			if l.Code == m.settings.Lang {
@@ -1137,38 +1249,38 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.cfgNotice = "[+] Language: " + config.LangLabel(m.settings.Lang)
 		return m, nil
-	case "3":
+	case "4":
 		m.settings.LocalImages = !m.settings.LocalImages
 		if p, err := config.Save(m.settings); err == nil {
 			m.settings.EnvPath = p
 		}
 		return m, nil
-	case "4":
+	case "5":
 		m.settings.EmbedImages = !m.settings.EmbedImages
 		if p, err := config.Save(m.settings); err == nil {
 			m.settings.EnvPath = p
 		}
 		return m, nil
-	case "5":
+	case "6":
 		m.settings.GeneratePDF = !m.settings.GeneratePDF
 		if p, err := config.Save(m.settings); err == nil {
 			m.settings.EnvPath = p
 		}
 		return m, nil
-	case "6":
-		m.cfgEditingField = 6
+	case "7":
+		m.cfgEditingField = 7
 		m.cfgInput.SetValue(m.settings.OutputDir)
 		m.cfgInput.Placeholder = "~/HTB-Academy"
 		m.cfgInput.Focus()
 		return m, nil
-	case "7":
+	case "8":
 		m.settings.Workers = (m.settings.Workers % 8) + 1
 		if p, err := config.Save(m.settings); err == nil {
 			m.settings.EnvPath = p
 		}
 		return m, nil
-	case "8":
-		m.cfgEditingField = 8
+	case "9":
+		m.cfgEditingField = 9
 		m.cfgInput.SetValue("")
 		m.cfgInput.Placeholder = "Paste HTB Labs App Token (or type 'clear')..."
 		m.cfgInput.Focus()
@@ -1196,7 +1308,7 @@ func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.dlRunning {
 			if m.dlAuthFailed {
 				m.screen = viewConfig
-				m.cfgNotice = "[!] Session expired (HTTP 401). Press [1] to paste a fresh cookie."
+				m.cfgNotice = "[!] Session expired (HTTP 401). Press [1] for Browser Login or [2] to paste a cookie."
 				return m, nil
 			}
 			m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)

@@ -16,12 +16,13 @@ Herramienta **CLI / TUI multiplataforma** escrita en Go para **Hack The Box Acad
 - **Dashboard de progreso en terminal (`Ctrl-T`)**:
   - **HTB Academy**: plan, Cubes, nivel, XP, vouchers, progreso por categoría, paths activos y módulos en curso.
   - **HTB Labs (API v4)**: rango, ownership de máquinas/challenges, distribución por SO, Pro Labs y actividad reciente (con `HTB_LABS_TOKEN` opcional).
-- **Asistente y editor de configuración (`Ctrl-E` / `htbmd -config`)**:
-  - Muestra la ruta exacta de tu `.env` y permite editar `[1-8]` (Cookie en formato crudo, `name=val`, JSON de Cookie-Editor o ruta `.env`, idioma, formatos, ruta de salida, workers `1-8` y token de Labs).
+- **Login unificado en navegador (`[1]` / `htb2md -login`) y editor de configuración (`Ctrl-E` / `htb2md -config`)**:
+  - **Modo automático (SSO)**: abre tu navegador (**Brave, Edge, Chrome o Chromium**) en el login unificado de HTB (`account.hackthebox.com`), captura automáticamente tu sesión de **HTB Academy** y sincroniza en el mismo flujo el token de **HTB Labs**.
+  - **Modo manual**: pega tu cookie cruda, `name=val`, JSON de Cookie-Editor o ruta `.env`, además de editar idioma, formatos, ruta de salida y workers `1-8`.
 - **Exportación en 3 formatos por defecto**:
   1. `<Titulo>.md` + carpeta `images/` local.
   2. `<Titulo>-embedded.md` (autocontenido con imágenes Base64).
-  3. `<Titulo>.pdf` (autodetección de `weasyprint`, `chromium`, `google-chrome`, `wkhtmltopdf`, `pandoc` en Linux y `msedge.exe` / `chrome.exe` en Windows).
+  3. `<Titulo>.pdf` (autodetección de `weasyprint`, `chromium`, `brave`, `google-chrome`, `wkhtmltopdf`, `pandoc` en Linux y `msedge.exe` / `chrome.exe` / `brave.exe` en Windows).
 - **Auto-desbloqueo seguro**: desbloquea automáticamente módulos gratuitos (`0 Cubes`) vía `/api/v2/csrf-cookie` + `/api/v2/modules/{id}/unlock` y **nunca** gasta tus Cubes en módulos de pago.
 
 ---
@@ -78,8 +79,11 @@ Si es tu primera ejecución (sin `.env` configurado), abrirá directamente el ed
 ### Modo CLI directo
 
 ```bash
+# Iniciar sesión en navegador (captura automática de Academy + HTB Labs vía SSO)
+htb2md -login
+
 # Abrir editor de configuración directamente
-htbmd -config
+htb2md -config
 
 # Exportar un módulo por ID, nombre o URL
 htbmd -m 19
@@ -126,7 +130,7 @@ HTB_OUTPUT_DIR="~/HTB-Academy"
 HTB_WORKERS=3
 ```
 
-> **Tip**: para generar PDF en Windows basta con tener Microsoft Edge o Google Chrome instalado (incluidos por defecto en Windows 10/11). En Linux/Kali puedes instalar `weasyprint` (`sudo apt install weasyprint`).
+> **Tip**: para generar PDF y usar el login automático en Windows basta con tener **Microsoft Edge, Google Chrome o Brave** instalado. En Linux/Kali puedes instalar `weasyprint` (`sudo apt install weasyprint`) o Chromium/Brave.
 
 ---
 

@@ -186,6 +186,33 @@ func NewClient(token string) (*http.Client, error) {
 	}, nil
 }
 
+// VerifyToken validates a Bearer token against HTB Labs /api/v4/user/info and returns the username.
+func VerifyToken(token string) (string, error) {
+	return VerifyTokenWithBase(token, APIBase)
+}
+
+// VerifyTokenWithBase is the base-URL-injectable variant of VerifyToken for tests.
+func VerifyTokenWithBase(token, apiBase string) (string, error) {
+	client, err := NewClient(token)
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimRight(apiBase, "/")
+	var resp struct {
+		Info struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+		} `json:"info"`
+	}
+	if err := getJSON(client, base+"/user/info", "HTB Labs user info", &resp); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(resp.Info.Name) == "" {
+		return "", fmt.Errorf("HTB Labs token did not return a user profile")
+	}
+	return strings.TrimSpace(resp.Info.Name), nil
+}
+
 func getJSON(client *http.Client, endpointURL, resource string, out any) error {
 	req, err := http.NewRequest(http.MethodGet, endpointURL, nil)
 	if err != nil {

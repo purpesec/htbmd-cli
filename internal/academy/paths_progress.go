@@ -344,3 +344,30 @@ func FetchProgressWithBase(client *http.Client, baseURL string) (ProgressReport,
 	})
 	return report, nil
 }
+
+// VerifySession checks whether cookies authenticate against /api/v2/user and returns the username.
+func VerifySession(cookies string) (string, error) {
+	return VerifySessionWithBase(cookies, BaseURL)
+}
+
+// VerifySessionWithBase is the base-URL-injectable variant of VerifySession for tests.
+func VerifySessionWithBase(cookies, baseURL string) (string, error) {
+	client, err := NewClient(cookies)
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimRight(baseURL, "/")
+	var resp struct {
+		Data struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := getJSON(client, base+"/api/v2/user", base+"/app/dashboard", "academy user profile", &resp); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(resp.Data.Name) == "" {
+		return "", fmt.Errorf("session did not return an authenticated user")
+	}
+	return strings.TrimSpace(resp.Data.Name), nil
+}

@@ -416,42 +416,52 @@ func (m Model) renderConfig() string {
 	b.WriteString(stHTB.Render(AsciiBanner) + "\n")
 	b.WriteString(stDim.Render("  :: CONFIGURATION WIZARD & SETTINGS ::") + "\n\n")
 
-	rows := []string{
-		fmt.Sprintf("%s %s", stCyan.Render("Config (.env):"), stBold.Render(envPath)),
-		stDim.Render(strings.Repeat("-", 66)),
-		fmt.Sprintf("%s Academy Cookie : %s", stHTB.Render("[1]"), stText.Render(config.MaskCookie(m.settings.Cookies))),
-		fmt.Sprintf("%s Idioma         : %s", stHTB.Render("[2]"), stText.Render(config.LangLabel(m.settings.Lang))),
-		fmt.Sprintf("%s MD local       : %s", stHTB.Render("[3]"), boolStyled(m.settings.LocalImages)+" (images/)"),
-		fmt.Sprintf("%s MD embedded    : %s", stHTB.Render("[4]"), boolStyled(m.settings.EmbedImages)+" (Base64)"),
-		fmt.Sprintf("%s PDF            : %s", stHTB.Render("[5]"), boolStyled(m.settings.GeneratePDF)+stDim.Render(" (engine: "+m.pdfEngine+")")),
-		fmt.Sprintf("%s Destino        : %s", stHTB.Render("[6]"), stText.Render(config.ShortenHome(m.settings.OutputDir))),
-		fmt.Sprintf("%s Workers        : %s", stHTB.Render("[7]"), stText.Render(fmt.Sprintf("%d parallel", m.settings.Workers))),
-		fmt.Sprintf("%s HTB Labs Token : %s", stHTB.Render("[8]"), stText.Render(config.MaskToken(m.settings.LabsToken))),
+	browserHint := stDim.Render("no Chromium browser found")
+	if m.browserName != "" {
+		browserHint = stGreen.Render("Auto Academy + Labs via " + m.browserName + " (Recommended)")
 	}
 
-	b.WriteString(stBox.Width(min(74, max(50, m.width-4))).Padding(0, 1).Render(strings.Join(rows, "\n")))
+	rows := []string{
+		fmt.Sprintf("%s %s", stCyan.Render("Config (.env):"), stBold.Render(envPath)),
+		stDim.Render(strings.Repeat("-", 70)),
+		fmt.Sprintf("%s Browser Login  : %s", stHTB.Render("[1]"), browserHint),
+		fmt.Sprintf("%s Manual Cookie  : %s", stHTB.Render("[2]"), stText.Render(config.MaskCookie(m.settings.Cookies))),
+		fmt.Sprintf("%s Idioma         : %s", stHTB.Render("[3]"), stText.Render(config.LangLabel(m.settings.Lang))),
+		fmt.Sprintf("%s MD local       : %s", stHTB.Render("[4]"), boolStyled(m.settings.LocalImages)+" (images/)"),
+		fmt.Sprintf("%s MD embedded    : %s", stHTB.Render("[5]"), boolStyled(m.settings.EmbedImages)+" (Base64)"),
+		fmt.Sprintf("%s PDF            : %s", stHTB.Render("[6]"), boolStyled(m.settings.GeneratePDF)+stDim.Render(" (engine: "+m.pdfEngine+")")),
+		fmt.Sprintf("%s Destino        : %s", stHTB.Render("[7]"), stText.Render(config.ShortenHome(m.settings.OutputDir))),
+		fmt.Sprintf("%s Workers        : %s", stHTB.Render("[8]"), stText.Render(fmt.Sprintf("%d parallel", m.settings.Workers))),
+		fmt.Sprintf("%s HTB Labs Token : %s", stHTB.Render("[9]"), stText.Render(config.MaskToken(m.settings.LabsToken))),
+	}
+
+	b.WriteString(stBox.Width(min(78, max(54, m.width-4))).Padding(0, 1).Render(strings.Join(rows, "\n")))
 	b.WriteString("\n\n")
 
 	if m.cfgNotice != "" {
 		b.WriteString("  " + stYellow.Render(m.cfgNotice) + "\n\n")
 	}
 
-	if m.cfgEditingField != 0 {
+	if m.cfgLoginRunning {
+		b.WriteString("  " + m.spin.View() + " " + stHTB.Render(m.cfgLoginStatus) + "\n")
+		b.WriteString("  " + stDim.Render("Complete login in the browser window. [Esc] Cancel") + "\n")
+	} else if m.cfgEditingField != 0 {
 		promptTitle := ""
 		switch m.cfgEditingField {
-		case 1:
+		case 2:
 			promptTitle = "Paste htb_academy_session, Cookie-Editor JSON, or .env path:"
-		case 6:
+		case 7:
 			promptTitle = "Enter output directory path:"
-		case 8:
+		case 9:
 			promptTitle = "Paste HTB Labs App Token (https://app.hackthebox.com/profile/settings):"
 		}
 		b.WriteString("  " + stHTB.Render(promptTitle) + "\n")
 		b.WriteString("  " + m.cfgInput.View() + "\n")
 		b.WriteString("  " + stDim.Render("[Enter] Save   [Esc] Cancel") + "\n")
 	} else {
-		b.WriteString("  " + stHTB.Render("[Enter]") + stText.Render(" Open Modules Console   ") +
-			stHTB.Render("[1-8]") + stText.Render(" Edit Setting   ") +
+		b.WriteString("  " + stHTB.Render("[1]") + stText.Render(" Browser Login (SSO)   ") +
+			stHTB.Render("[Enter]") + stText.Render(" Open Console   ") +
+			stHTB.Render("[2-9]") + stText.Render(" Edit   ") +
 			stDim.Render("[Ctrl-C] Quit") + "\n")
 	}
 	return b.String()

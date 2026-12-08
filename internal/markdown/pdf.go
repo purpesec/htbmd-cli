@@ -98,16 +98,28 @@ func DetectPDFEngine() string {
 	return "none"
 }
 
-func findHeadlessBrowser() (string, string) {
+// FindChromiumBrowser locates a locally installed Chromium-based browser
+// (Brave, Edge, Chrome, Chromium, Vivaldi, Opera) for PDF export and browser SSO login.
+func FindChromiumBrowser() (string, string) {
+	if custom := strings.TrimSpace(os.Getenv("HTB_BROWSER")); custom != "" {
+		if _, err := os.Stat(custom); err == nil {
+			return strings.TrimSuffix(filepath.Base(custom), filepath.Ext(custom)), custom
+		}
+		if bin, err := exec.LookPath(custom); err == nil {
+			return custom, bin
+		}
+	}
 	names := []string{
+		"brave-browser",
+		"brave",
 		"chromium",
 		"chromium-browser",
 		"google-chrome",
 		"google-chrome-stable",
-		"brave-browser",
 		"microsoft-edge",
 		"msedge",
 		"chrome",
+		"vivaldi",
 	}
 	for _, n := range names {
 		if bin, err := exec.LookPath(n); err == nil {
@@ -115,6 +127,7 @@ func findHeadlessBrowser() (string, string) {
 		}
 	}
 	if runtime.GOOS == "windows" {
+		localApp := os.Getenv("LOCALAPPDATA")
 		winPaths := []struct {
 			name string
 			path string
@@ -123,6 +136,17 @@ func findHeadlessBrowser() (string, string) {
 			{"msedge", `C:\Program Files\Microsoft\Edge\Application\msedge.exe`},
 			{"chrome", `C:\Program Files\Google\Chrome\Application\chrome.exe`},
 			{"chrome", `C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`},
+			{"brave", `C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe`},
+			{"brave", `C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe`},
+		}
+		if localApp != "" {
+			winPaths = append(winPaths,
+				struct{ name, path string }{"chrome", filepath.Join(localApp, `Google\Chrome\Application\chrome.exe`)},
+				struct{ name, path string }{"brave", filepath.Join(localApp, `BraveSoftware\Brave-Browser\Application\brave.exe`)},
+				struct{ name, path string }{"msedge", filepath.Join(localApp, `Microsoft\Edge\Application\msedge.exe`)},
+				struct{ name, path string }{"vivaldi", filepath.Join(localApp, `Vivaldi\Application\vivaldi.exe`)},
+				struct{ name, path string }{"opera", filepath.Join(localApp, `Programs\Opera\opera.exe`)},
+			)
 		}
 		for _, c := range winPaths {
 			if _, err := os.Stat(c.path); err == nil {
@@ -136,6 +160,7 @@ func findHeadlessBrowser() (string, string) {
 			path string
 		}{
 			{"chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"},
+			{"brave", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"},
 			{"msedge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"},
 			{"chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium"},
 		}
@@ -146,6 +171,10 @@ func findHeadlessBrowser() (string, string) {
 		}
 	}
 	return "", ""
+}
+
+func findHeadlessBrowser() (string, string) {
+	return FindChromiumBrowser()
 }
 
 // ConvertToPDF converts markdownContent into pdfPath using the best available local engine.

@@ -2,19 +2,23 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/academy"
+	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
 	"github.com/purpesec/htbmd-cli/internal/labs"
 	"github.com/purpesec/htbmd-cli/internal/markdown"
@@ -43,6 +47,7 @@ func run(args []string) int {
 	batchFlag := fs.String("batch", "", "Comma-separated list of module IDs, names, or URLs to export")
 	batchFileFlag := fs.String("batch_file", "", "File with one module ID, name, or URL per line")
 	configFlag := fs.Bool("config", false, "Open interactive configuration editor in TUI")
+	loginFlag := fs.Bool("login", false, "Sign in via browser (HTB unified SSO) to capture Academy + Labs credentials")
 	versionFlag := fs.Bool("version", false, "Print htbmd version and exit")
 	versionShort := fs.Bool("v", false, "Print htbmd version and exit")
 
@@ -72,8 +77,9 @@ func run(args []string) int {
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "htbmd %s — Hack The Box Academy & Labs CLI / TUI\n\n", version)
 		fmt.Fprintf(os.Stderr, "Usage:\n")
-		fmt.Fprintf(os.Stderr, "  htbmd                        Launch fullscreen interactive TUI\n")
-		fmt.Fprintf(os.Stderr, "  htbmd -config                Open interactive config & cookie editor\n")
+		fmt.Fprintf(os.Stderr, "  htb2md                       Launch fullscreen interactive TUI\n")
+		fmt.Fprintf(os.Stderr, "  htb2md -login                Browser SSO login (auto Academy + HTB Labs)\n")
+		fmt.Fprintf(os.Stderr, "  htb2md -config               Open interactive config & cookie editor\n")
 		fmt.Fprintf(os.Stderr, "  htbmd -m <id|name|url>       Export a single module (.md + -embedded.md + .pdf)\n")
 		fmt.Fprintf(os.Stderr, "  htbmd -download_area <area>  Bulk export area (Offensive, Defensive, General, Purple, LetsDefend, all)\n")
 		fmt.Fprintf(os.Stderr, "  htbmd -download_path <path>  Bulk export an Academy Path (ID, slug, CJCA, CDSA, CPTS...)\n")
@@ -150,7 +156,8 @@ func run(args []string) int {
 	}
 
 	// Decide whether to launch interactive TUI or direct CLI mode.
-	hasCLIAction := *moduleFlag != "" ||
+	hasCLIAction := *loginFlag ||
+		*moduleFlag != "" ||
 		*listFlag ||
 		*findFlag != "" ||
 		*listPathsFlag ||
@@ -169,6 +176,9 @@ func run(args []string) int {
 	}
 
 	// --- Direct CLI modes ---
+	if *loginFlag {
+		return runBrowserLoginCLI(settings)
+	}
 	if *progressFlag != "" {
 		return runProgressCLI(settings, *progressFlag, *jsonFlag)
 	}
@@ -636,11 +646,45 @@ func runExportTargets(authClient *http.Client, targets []academy.ModuleRef, preS
 	ui.Finish(preSkippedPaid)
 
 	if authFailed.Load() {
-		fmt.Fprintln(os.Stderr, "[!] Session expired (HTTP 401). Run `htbmd -config` to paste a fresh cookie.")
+		fmt.Fprintln(os.Stderr, "[!] Session expired (HTTP 401). Run `htb2md -login` or `htb2md -config` to sign in again.")
 		return 1
 	}
 	if ui.Failed > 0 {
 		return 1
 	}
+	return 0
+}
+
+func runBrowserLoginCLI(settings config.Settings) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	res, err := auth.BrowserLogin(ctx, auth.Options{
+		OnStatus: func(s string) {
+			fmt.Printf("[*] %s\n", s)
+		},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[!] Login failed: %v\n", err)
+		return 1
+	}
+
+	settings.Cookies = res.AcademyCookies
+	if res.LabsToken != "" {
+		settings.LabsToken = res.LabsToken
+	}
+	savedPath, err := config.Save(settings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[!] Could not save config: %v\n", err)
+		return 1
+	}
+
+	fmt.Printf("[+] Academy session saved for @%s\n", res.AcademyUser)
+	if res.LabsToken != "" {
+		fmt.Printf("[+] HTB Labs SSO token saved for @%s\n", res.LabsUser)
+	} else if res.LabsNote != "" {
+		fmt.Printf("[i] %s\n", res.LabsNote)
+	}
+	fmt.Printf("[+] Config saved to: %s\n", savedPath)
 	return 0
 }
