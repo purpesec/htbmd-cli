@@ -1,291 +1,167 @@
-# htbacademy2md-cli
+# htbmd
 
-A Go CLI tool and interactive PowerShell selector to export **HTB Academy** modules to Markdown for offline study.
-
-## Features
-
-- Exports an entire module (all sections) into a single `.md` file.
-- Lists and searches the public Academy catalogue without signing in; exports by exact name or public preview URL.
-- **Multi-language support**: downloads HTB Academy's AI-translated content (`-lang es`, `fr`, `ja`, ...).
-- Option to download images locally (`-local_images`) or keep them referenced by URL.
-- Authenticates via session cookie (`htb_academy_session`) — no password or 2FA required.
-- Optional local or global `.env` configuration file.
+Herramienta **CLI / TUI multiplataforma** escrita en Go para **Hack The Box Academy y HTB Labs**. Compilada en un único binario nativo (sin scripts `.sh` ni dependencias externas como `fzf`), lista para **Linux, Windows y macOS**, e instalable globalmente vía `npm`.
 
 ---
 
-## Requirements
+## Características principales
 
-- **Go 1.25 or higher** (check your version with `go version`).
-- An [HTB Academy](https://academy.hackthebox.com) account with access to the module you want to export.
+- **TUI interactiva nativa** (Bubble Tea + Lipgloss, tema HTB `#9fef00`):
+  - Navegación por teclado y ratón (scroll, clic, doble clic) en Windows Terminal, PowerShell, Linux y macOS.
+  - Pestañas por área en tiempo real: `F1:ALL` `F2:OFF` `F3:DEF` `F4:GEN` `F5:PUR` `F6:LD` (**LetsDefend**).
+  - Búsqueda difusa en vivo por nombre, slug o ID, con insignias `[LOCAL]` y `%` de progreso.
+  - Tarjeta lateral `[ TARGET INFO ]` con progreso, estado, artefactos locales y ruta exacta.
+  - Selección múltiple (`Tab`, `Ctrl-A`) y descarga masiva por área (`Enter` sobre cabecera de área).
+- **Selector y descarga de Paths (`Ctrl-B`)**: filtra certificaciones (`CJCA`, `CDSA`, `CPTS`, `CWEE`...) y descarga el Path completo en paralelo.
+- **Dashboard de progreso en terminal (`Ctrl-T`)**:
+  - **HTB Academy**: plan, Cubes, nivel, XP, vouchers, progreso por categoría, paths activos y módulos en curso.
+  - **HTB Labs (API v4)**: rango, ownership de máquinas/challenges, distribución por SO, Pro Labs y actividad reciente (con `HTB_LABS_TOKEN` opcional).
+- **Asistente y editor de configuración (`Ctrl-E` / `htbmd -config`)**:
+  - Muestra la ruta exacta de tu `.env` y permite editar `[1-8]` (Cookie en formato crudo, `name=val`, JSON de Cookie-Editor o ruta `.env`, idioma, formatos, ruta de salida, workers `1-8` y token de Labs).
+- **Exportación en 3 formatos por defecto**:
+  1. `<Titulo>.md` + carpeta `images/` local.
+  2. `<Titulo>-embedded.md` (autocontenido con imágenes Base64).
+  3. `<Titulo>.pdf` (autodetección de `weasyprint`, `chromium`, `google-chrome`, `wkhtmltopdf`, `pandoc` en Linux y `msedge.exe` / `chrome.exe` en Windows).
+- **Auto-desbloqueo seguro**: desbloquea automáticamente módulos gratuitos (`0 Cubes`) vía `/api/v2/csrf-cookie` + `/api/v2/modules/{id}/unlock` y **nunca** gasta tus Cubes en módulos de pago.
 
 ---
 
-## Installation
+## Instalación
 
-### 1. Clone the repository and build
+### Opción 1: npm (recomendada — Windows, Linux y macOS)
 
 ```bash
-gh repo clone purpesec/htbacademy2md-cli
-cd htbacademy2md-cli
-go build -o htbacademy2md ./src
+npm install -g htbmd
 ```
 
-> **Windows (PowerShell / CMD):**
-> ```powershell
-> go build -o htbacademy2md.exe ./src
-> ```
+npm instala automáticamente solo el binario nativo de tu sistema operativo y arquitectura (`htbmd-win32-x64`, `htbmd-linux-x64`, `htbmd-linux-arm64`, `htbmd-darwin-arm64`, etc.) sin necesidad de tener Go instalado.
 
-### 2. (Optional) Add to your `PATH` to run from anywhere
-
-If you want to run `htbacademy2md` from any directory without typing `./htbacademy2md`:
+### Opción 2: Go
 
 ```bash
-# Option A: system-wide (Linux / macOS)
-sudo mv htbacademy2md /usr/local/bin/
-
-# Option B: current user only (make sure ~/.local/bin is in your PATH)
-mkdir -p ~/.local/bin
-mv htbacademy2md ~/.local/bin/
+go install github.com/purpesec/htbmd-cli/cmd/htbmd@latest
 ```
 
-If you prefer **not to move it**, simply run it as `./htbacademy2md` from the repository root (or `.\htbacademy2md.exe` on Windows).
-
-### 3. Verify the installation
+### Opción 3: Compilar desde el repositorio
 
 ```bash
-htbacademy2md -h
-# or if you didn't move it to your PATH:
-./htbacademy2md -h
+git clone https://github.com/purpesec/htbmd-cli.git
+cd htbmd-cli
+go build -o htbmd ./cmd/htbmd
 ```
-
-### Interactive terminal selector (PowerShell)
-
-Open the selector from the repository folder. No GUI or prebuilt executable is
-required; the script uses `go run`:
-
-```powershell
-.\selector.ps1
-```
-
-Press `B`, enter a search term such as `Nmap`, and enter the number shown next
-to the module to export it. Use `A` to filter by area and `I` to choose the
-language. You can also choose a destination and whether to save images locally.
-Each export writes to a new subdirectory, by default under `Documents/HTB-Academy`.
-
-Module listings show the standard unlock cost when it can be derived from the
-module rewards in the [public paths catalogue](https://academy.hackthebox.com/catalogue/paths)
-and [HTB's cost table](https://academy.hackthebox.com/faq). Unknown costs are
-shown as **Costo no disponible**, not as free. A listed cost does not indicate
-whether you already have access through your account or subscription.
-
-Browsing does not require credentials. To export, use an `.env` in the
-repository or `~/.config/htbacademy2md/`, or enter a path to your `.env` when
-prompted. The regular CLI flags still work without the selector.
 
 ---
 
-## Getting your session cookie
+## Uso rápido
 
-1. Log in to [HTB Academy](https://academy.hackthebox.com) in your browser.
-2. Open **DevTools** (`F12`).
-3. Go to **Application** (Chrome/Edge) or **Storage** (Firefox) → **Cookies** → `https://academy.hackthebox.com`.
-4. Find the cookie named `htb_academy_session` and copy its **Value**.
+### Modo interactivo (TUI)
 
-The tool expects cookies in `name=value` format (using `=`, **not** `:`). For example:
-
-```text
-htb_academy_session=eyJpdiI6Ik...
+```bash
+htbmd
 ```
 
-You can also pass multiple cookies separated by `; ` (for example, `htb_academy_session=...; XSRF-TOKEN=...`).
+Si es tu primera ejecución (sin `.env` configurado), abrirá directamente el editor de configuración para pegar tu cookie `htb_academy_session`.
+
+| Atajo | Acción |
+|---|---|
+| `F1` – `F6` | Filtrar por área (`ALL`, `OFF`, `DEF`, `GEN`, `PUR`, `LD`) |
+| `Tab` / `Ctrl-A` | Seleccionar módulos / seleccionar todos los visibles |
+| `Enter` | Exportar selección, módulo actual o área completa |
+| `Ctrl-B` | Abrir selector de **Paths** (CJCA, CDSA, CPTS...) |
+| `Ctrl-T` | Ver dashboard de progreso **Academy / Labs** |
+| `Ctrl-E` | Abrir editor de configuración (`.env`) |
+| `Ctrl-G` | Alternar vista agrupada por área / lista plana |
+| `Ctrl-O` | Alternar solo módulos disponibles (`OPEN` / `FREE`) |
+| `Ctrl-R` | Recargar catálogo desde HTB Academy |
+| `Esc` / `Ctrl-C` | Volver / salir |
+
+### Modo CLI directo
+
+```bash
+# Abrir editor de configuración directamente
+htbmd -config
+
+# Exportar un módulo por ID, nombre o URL
+htbmd -m 19
+htbmd -m "Network Enumeration with Nmap"
+
+# Descargar un área completa o todas
+htbmd -download_area Offensive -workers 4
+htbmd -download_area LetsDefend
+htbmd -download_area all
+
+# Listar y descargar Paths
+htbmd -list_paths
+htbmd -download_path CJCA
+
+# Ver progreso en terminal (o en JSON)
+htbmd -progress academy
+htbmd -progress labs
+htbmd -progress all
+htbmd -progress academy -json
+
+# Listar o buscar módulos
+htbmd -list -group -only_available
+htbmd -find "Active Directory" -tsv
+
+# Exportación por lotes
+htbmd -batch "19,35,75" -workers 3
+htbmd -batch_file modules.txt
+```
 
 ---
 
-## Configuration with `.env` (recommended)
+## Configuración (`.env`)
 
-To avoid passing your cookies and default options on every run, store them in a `.env` file.
-
-### `.env` file format
-
-- Each variable must be on its own line using **`KEY=VALUE`** syntax (always `=`, **never** `:`).
-- Blank lines and lines starting with `#` are ignored.
-- Wrap `HTB_COOKIES` in double quotes `"..."` (surrounding quotes are automatically stripped and prevent issues with `;` or spaces).
-- Any `=` characters inside the cookie value are preserved (each line is split only on the first `=`).
-
-**Example of a valid `.env` file:**
+`htbmd` busca configuración en `./.env` (carpeta actual) o en `~/.config/htbacademy2md/.env`. Puedes crearla interactivamente con `htbmd -config` o copiando `.env.example`:
 
 ```env
-# HTB Academy session cookies (required unless passed with -c)
-HTB_COOKIES="htb_academy_session=eyJpdiI6YOUR_VALUE_HERE; XSRF-TOKEN=eyJpdiI6ANOTHER_VALUE"
-
-# Default language (optional). Leave empty or commented out for original English.
+HTB_COOKIES="htb_academy_session=TU_VALOR; XSRF-TOKEN=TU_VALOR"
+HTB_LABS_TOKEN=""
 HTB_LANG=es
-
-# Download images locally by default (optional): true or false
 HTB_LOCAL_IMAGES=true
+HTB_EMBED_IMAGES=true
+HTB_PDF=true
+HTB_OUTPUT_DIR="~/HTB-Academy"
+HTB_WORKERS=3
 ```
 
-> **Common formatting mistakes:**
-> - ✅ Correct: `HTB_LANG=es`
-> - ❌ Incorrect: `HTB_LANG: es` (using `:` causes the line to be ignored with a warning)
-> - ✅ Correct: `HTB_COOKIES="htb_academy_session=abc123"`
-> - ❌ Incorrect: `HTB_COOKIES="abc123"` (missing the `htb_academy_session=` prefix)
-
-### How to create your `.env`
-
-You have three options:
-
-**Option A — In the current directory (`./.env`):**
-
-```bash
-cp .env.example .env
-nano .env   # replace the example values with your own
-```
-
-**Option B — Global for your user (recommended if you installed the binary in your `PATH`):**
-
-```bash
-mkdir -p ~/.config/htbacademy2md
-cp .env.example ~/.config/htbacademy2md/.env
-nano ~/.config/htbacademy2md/.env
-```
-
-**Option C — At any custom path** using the `-env` flag:
-
-```bash
-htbacademy2md -env /path/to/my.env -m https://academy.hackthebox.com/module/112/section/1060
-```
-
-### Available variables
-
-| Variable | Accepted values | Description | Equivalent flag |
-|---|---|---|---|
-| `HTB_COOKIES` | `"htb_academy_session=..."` | HTB Academy authentication cookies | `-c` |
-| `HTB_LANG` | `es`, `fr`, `ja`, `hi`, `ar`, `zh`, `el` (or empty) | Default content language | `-lang` |
-| `HTB_LOCAL_IMAGES` | `true` / `false` (also `1`, `yes`, `on`) | Save images locally | `-local_images` |
-
-### Precedence order
-
-1. **CLI flags** (always override any value from `.env`).
-2. File specified with `-env PATH`.
-3. `./.env` (in the directory where you run the command).
-4. `~/.config/htbacademy2md/.env`.
-
-> **Security:** `.env` is listed in `.gitignore`, so your cookies will never be committed to the repository. Never share your `.env` file.
+> **Tip**: para generar PDF en Windows basta con tener Microsoft Edge o Google Chrome instalado (incluidos por defecto en Windows 10/11). En Linux/Kali puedes instalar `weasyprint` (`sudo apt install weasyprint`).
 
 ---
 
-## Usage
+## Estructura del proyecto
 
-### Find a module without opening it in your browser
-
-```bash
-htbacademy2md -list
-htbacademy2md -find "networking"
+```text
+htbmd-cli/
+├── cmd/htbmd/          # Punto de entrada del binario único
+├── internal/
+│   ├── academy/        # Cliente API v2/v3, catálogo, LetsDefend, paths y exportador
+│   ├── config/         # Lectura/escritura .env y normalización de cookies/JSON
+│   ├── labs/           # Cliente HTB Labs API v4 (Bearer token)
+│   ├── markdown/       # Limpieza Markdown, imágenes paralelas/Base64 y PDF multiplataforma
+│   └── tui/            # TUI nativa Bubble Tea + dashboard y tabla de descarga CLI
+├── npm/                # Paquete npm `htbmd` + script de empaquetado por plataforma
+├── .goreleaser.yaml    # Compilación cruzada (Linux/Windows/macOS × amd64/arm64)
+└── .github/workflows/  # CI y publicación automática en GitHub Releases + npm
 ```
-
-The output is a tab-separated list of names and public preview URLs from the
-[official catalogue](https://academy.hackthebox.com/catalogue). Each preview URL
-can be passed directly to `-m`. If you know the name, you can skip the lookup:
-
-```bash
-htbacademy2md -m "Introduction to Networking" -lang es
-htbacademy2md -m https://academy.hackthebox.com/course/preview/introduction-to-networking -lang es
-```
-
-Listing and searching need internet access but no cookies. Exporting still
-requires an authenticated Academy account with access to that module.
-
-### Available flags
-
-| Flag | Required | Description |
-|---|---|---|
-| `-m MODULE` | For export only | Exact module name, public preview URL, or Academy module URL (with or without a section ID). |
-| `-list` | No | List all modules shown in the public catalogue and their preview URLs. |
-| `-find QUERY` | No | Search the public catalogue by name or slug, case-insensitively. |
-| `-json` | No | Print search or list results as JSON, including the module area. |
-| `-costs` | No | Look up public unlock costs with `-list` or `-find`. Adds a third TSV column (`-` if unknown), or populates `costCubes` with `-json`. |
-| `-c COOKIES` | For export if `HTB_COOKIES` is not set in `.env` | Session cookie(s) in `"htb_academy_session=VALUE"` format. |
-| `-lang CODE` | No | Language code for translated content. Omit for original English. |
-| `-local_images` | No | Downloads images locally into `./images/`. To disable when `HTB_LOCAL_IMAGES=true` in `.env`, pass `-local_images=false`. |
-| `-env PATH` | No | Path to a custom `.env` file. |
-| `-output DIR` | No | Existing output directory for the Markdown and images. |
-| `-h` | No | Show help message. |
-
-### Command examples
-
-```bash
-# 1. With .env already configured (only the module URL is needed)
-htbacademy2md -m https://academy.hackthebox.com/module/112/section/1060
-
-# 2. Without .env: passing the cookie directly (original English, remote image URLs)
-htbacademy2md \
-  -m https://academy.hackthebox.com/module/112/section/1060 \
-  -c "htb_academy_session=YOUR_VALUE_HERE"
-
-# 3. Without .env: export in Spanish with locally downloaded images
-htbacademy2md \
-  -m https://academy.hackthebox.com/module/112/section/1060 \
-  -lang es \
-  -local_images \
-  -c "htb_academy_session=YOUR_VALUE_HERE"
-
-# 4. With .env configured, overriding options for a single run
-#    (e.g., download in original English without local images)
-htbacademy2md \
-  -m https://academy.hackthebox.com/module/112/section/1060 \
-  -lang "" \
-  -local_images=false
-
-# 5. Using a .env file at a custom path
-htbacademy2md \
-  -env ~/notes/htb.env \
-  -m https://academy.hackthebox.com/module/112/section/1060
-```
-
-*(If you did not move the binary to your `PATH`, replace `htbacademy2md` with `./htbacademy2md`.)*
-
-### Supported languages (`-lang`)
-
-HTB Academy provides AI translation for:
-
-`es` (Spanish), `fr` (French), `ja` (Japanese), `hi` (Hindi), `ar` (Arabic), `zh` (Chinese), `el` (Greek).
-
-If neither `-lang` nor `HTB_LANG` is set, the original English content is downloaded.
 
 ---
 
-## Output files
+## Publicación de releases (GitHub + npm)
 
-When finished, the tool creates the following in your current working directory:
+El flujo `.github/workflows/release.yml` automatiza todo al crear un tag `v*`:
 
-- `<Module Name>.md`: the full module exported as Markdown.
-- `images/module-<ID>-001.png` (and subsequent images): only created when using `-local_images` or `HTB_LOCAL_IMAGES=true`.
-
----
-
-## Troubleshooting
-
-- **`HTTP 401: HTB Academy rejected the session`**
-  The public catalogue can still load when your export session is invalid. Sign in again and update the `htb_academy_session` value in `HTB_COOKIES`. Press `E` in the selector to check which `.env` is selected. Never share the cookie.
-- **`HTTP 403: HTB Academy denied access`**
-  Confirm that the same account can open the module in your browser.
-- **`Warning: ignoring malformed line X in .env`**
-  That line in your `.env` file does not contain an `=` sign. Make sure you use `KEY=VALUE` and not `KEY: VALUE`.
-- **`Export requires -m and HTB Academy cookies`**
-  Either `-m` is missing or no cookies were found in `-c` or any `.env` file. If you ran the command from another folder, check that your `.env` exists in that folder, in `~/.config/htbacademy2md/.env`, or pass it explicitly with `-env`. For `-list` and `-find`, no `.env` file is needed.
+1. Genera un **Automation Token** en [npmjs.com](https://www.npmjs.com/) y añádelo como secreto `NPM_TOKEN` en GitHub (`Settings -> Secrets and variables -> Actions`).
+2. Crea y sube un tag semántico:
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+3. GitHub Actions compila los 6 binarios con GoReleaser, genera los subpaquetes `htbmd-<os>-<arch>` y publica `htbmd` en npmjs.com.
 
 ---
 
-## Notes
+## Licencia
 
-- Intended for personal use: only download modules you have access to, and do not redistribute content without HackTheBox's permission.
-- Module and section titles returned by the HTB API remain in English; the section body content is downloaded in the selected language.
-
-## Credits
-
-Extends [htbacademy2md](https://github.com/purpesec/htbacademy2md), which is based on [htb-academy-to-md](https://github.com/Tut-k0/htb-academy-to-md).
-
-## License
-
-[MIT](LICENSE)
+MIT — consulta [LICENSE](LICENSE).

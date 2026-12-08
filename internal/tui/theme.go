@@ -1,0 +1,104 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/purpesec/htbmd-cli/internal/academy"
+)
+
+const AsciiBanner = `  _   _ _____ ____    __  __ ____
+ | | | |_   _| __ )  |  \/  |  _ \
+ | |_| | | | |  _ \  | |\/| | | | |
+ |  _  | | | | |_) | | |  | | |_| |
+ |_| |_| |_| |____/  |_|  |_|____/`
+
+var (
+	colHTB    = lipgloss.Color("#9fef00")
+	colGreen  = lipgloss.Color("#4ade80")
+	colCyan   = lipgloss.Color("#38bdf8")
+	colYellow = lipgloss.Color("#facc15")
+	colRed    = lipgloss.Color("#f87171")
+	colPurple = lipgloss.Color("#c084fc")
+	colText   = lipgloss.Color("#e2e8f0")
+	colDim    = lipgloss.Color("#64748b")
+	colBorder = lipgloss.Color("#334155")
+	colRowBg  = lipgloss.Color("#16202a")
+
+	stHTB     = lipgloss.NewStyle().Foreground(colHTB).Bold(true)
+	stGreen   = lipgloss.NewStyle().Foreground(colGreen)
+	stCyan    = lipgloss.NewStyle().Foreground(colCyan)
+	stYellow  = lipgloss.NewStyle().Foreground(colYellow)
+	stRed     = lipgloss.NewStyle().Foreground(colRed)
+	stPurple  = lipgloss.NewStyle().Foreground(colPurple)
+	stText    = lipgloss.NewStyle().Foreground(colText)
+	stBold    = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffffff")).Bold(true)
+	stDim     = lipgloss.NewStyle().Foreground(colDim)
+	stTabOn   = lipgloss.NewStyle().Foreground(lipgloss.Color("#0b1117")).Background(colHTB).Bold(true).Padding(0, 1)
+	stTabOff  = lipgloss.NewStyle().Foreground(colDim)
+	stRowSel  = lipgloss.NewStyle().Background(colRowBg).Foreground(lipgloss.Color("#ffffff")).Bold(true)
+	stBox     = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colBorder)
+	stBoxHTB  = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colHTB)
+)
+
+func areaStyle(area string) lipgloss.Style {
+	switch academy.NormalizeArea(area) {
+	case "Offensive":
+		return stRed
+	case "Defensive":
+		return stCyan
+	case "General":
+		return stGreen
+	case "Purple":
+		return stPurple
+	case "LetsDefend":
+		return stCyan.Bold(true)
+	default:
+		return stDim
+	}
+}
+
+// ProgressBar renders an ASCII progress bar like [####------].
+func ProgressBar(pct float64, width int) string {
+	if width < 4 {
+		width = 10
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	filled := int((pct/100.0)*float64(width) + 0.5)
+	if pct > 0 && filled == 0 {
+		filled = 1
+	}
+	if filled > width {
+		filled = width
+	}
+	return "[" + strings.Repeat("#", filled) + strings.Repeat("-", width-filled) + "]"
+}
+
+func Truncate(s string, maxLen int) string {
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	if maxLen <= 2 {
+		return string(runes[:maxLen])
+	}
+	return string(runes[:maxLen-2]) + ".."
+}
+
+func FormatDurationMMSS(d time.Duration) string {
+	sec := int(d.Seconds())
+	if sec < 0 {
+		sec = 0
+	}
+	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
+}

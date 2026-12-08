@@ -1,0 +1,1223 @@
+package tui
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/purpesec/htbmd-cli/internal/academy"
+	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/labs"
+	"github.com/purpesec/htbmd-cli/internal/markdown"
+)
+
+type screenState int
+
+const (
+	viewLoading screenState = iota
+	viewBrowser
+	viewPaths
+	viewStats
+	viewConfig
+	viewDownload
+)
+
+type browserRow struct {
+	isHeader  bool
+	area      string
+	areaTot   int
+	areaAvail int
+	areaLocal int
+	mod       academy.Module
+}
+
+type dlLogRow struct {
+	kind       string // "OK", "SKIP", "PAID", "ERR"
+	idx        int
+	moduleID   string
+	area       string
+	title      string
+	sections   int
+	hasEmb     bool
+	hasPDF     bool
+	pdfWarn    string
+	unlocked   bool
+	cubes      int
+	errMsg     string
+	durSeconds float64
+}
+
+// Bubble Tea messages
+type catalogueLoadedMsg struct {
+	modules  []academy.Module
+	usedAuth bool
+	err      error
+}
+
+type pathsLoadedMsg struct {
+	paths []academy.PathSummary
+	err   error
+}
+
+type statsLoadedMsg struct {
+	mode    string
+	content string
+	err     error
+}
+
+type dlEventMsg struct {
+	stageID   string
+	stageName string
+	doneRow   *dlLogRow
+	authErr   error
+	finished  bool
+}
+
+type dlTickMsg time.Time
+
+type Model struct {
+	width  int
+	height int
+
+	screen      screenState
+	settings    config.Settings
+	forcePublic bool
+	pdfEngine   string
+	usedAuth    bool
+	statusMsg   string
+	errMsg      string
+
+	// Loading spinner
+	spin spinner.Model
+
+	// Browser state
+	allModules   []academy.Module
+	localMap     map[string]markdown.LocalArtifacts
+	rows         []browserRow
+	cursor       int
+	scrollOffset int
+	selectedIDs  map[string]bool
+	activeArea   string // "ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"
+	grouped      bool
+	onlyAvail    bool
+	searchInput  textinput.Model
+	lastClickIdx int
+	lastClickAt  time.Time
+
+	// Paths screen
+	pathsLoading bool
+	allPaths     []academy.PathSummary
+	filteredPath []academy.PathSummary
+	pathCursor   int
+	pathScroll   int
+	pathSearch   textinput.Model
+
+	// Stats screen
+	statsMode    string // "academy", "labs", "all"
+	statsLoading bool
+	statsView    viewport.Model
+	statsReady   bool
+
+	// Config screen
+	cfgEditingField int // 0 = menu, 1 = cookie, 6 = output, 8 = labs token
+	cfgInput        textinput.Model
+	cfgNotice       string
+	cfgDirtyCookie  bool
+
+	// Live Download screen
+	dlCh           chan dlEventMsg
+	dlTitle        string
+	dlTotal        int
+	dlWorkers      int
+	dlPreSkipped   int
+	dlStartedAt    time.Time
+	dlDone         int
+	dlExported     int
+	dlUnlocked     int
+	dlExisted      int
+	dlPaid         int
+	dlFailed       int
+	dlActiveStages map[string]string
+	dlRows         []dlLogRow
+	dlRunning      bool
+	dlAuthFailed   bool
+	dlScroll       int
+}
+
+// Run starts the fullscreen interactive Bubble Tea TUI.
+func Run(settings config.Settings, startConfig bool, forcePublic bool) error {
+	m := newModel(settings, startConfig, forcePublic)
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	_, err := p.Run()
+	return err
+}
+
+func newModel(settings config.Settings, startConfig bool, forcePublic bool) Model {
+	sp := spinner.New()
+	sp.Spinner = spinner.Line
+	sp.Style = stHTB
+
+	si := textinput.New()
+	si.Prompt = "htbmd > "
+	si.PromptStyle = stHTB
+	si.TextStyle = stBold
+	si.Placeholder = "search module name, slug or ID..."
+	si.PlaceholderStyle = stDim
+	si.Focus()
+
+	pi := textinput.New()
+	pi.Prompt = "htbmd(path) > "
+	pi.PromptStyle = stHTB
+	pi.TextStyle = stBold
+	pi.Placeholder = "filter CJCA, CDSA, CPTS, AI..."
+	pi.PlaceholderStyle = stDim
+
+	ci := textinput.New()
+	ci.Prompt = "> "
+	ci.PromptStyle = stHTB
+	ci.TextStyle = stBold
+	ci.CharLimit = 8192
+
+	initialScreen := viewLoading
+	if startConfig || (settings.Cookies == "" && !forcePublic) {
+		initialScreen = viewConfig
+	}
+
+	return Model{
+		width:          110,
+		height:         32,
+		screen:         initialScreen,
+		settings:       settings,
+		forcePublic:    forcePublic,
+		pdfEngine:      markdown.DetectPDFEngine(),
+		spin:           sp,
+		localMap:       markdown.ScanLocalDownloads(settings.OutputDir),
+		selectedIDs:    make(map[string]bool),
+		activeArea:     "ALL",
+		grouped:        true,
+		searchInput:    si,
+		pathSearch:     pi,
+		cfgInput:       ci,
+		statsMode:      "academy",
+		dlActiveStages: make(map[string]string),
+		lastClickIdx:   -1,
+	}
+}
+
+func (m Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.spin.Tick, textinput.Blink}
+	if m.screen == viewLoading {
+		cmds = append(cmds, m.loadCatalogueCmd())
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m Model) loadCatalogueCmd() tea.Cmd {
+	settings := m.settings
+	forcePublic := m.forcePublic
+	return func() tea.Msg {
+		pubClient := academy.NewPublicClient()
+		var authClient *http.Client
+		if !forcePublic && settings.Cookies != "" {
+			if c, err := academy.NewClient(settings.Cookies); err == nil {
+				authClient = c
+			}
+		}
+		mods, usedAuth, err := academy.LoadCatalogue(pubClient, authClient, forcePublic, true)
+		return catalogueLoadedMsg{modules: mods, usedAuth: usedAuth, err: err}
+	}
+}
+
+func (m Model) loadPathsCmd() tea.Cmd {
+	cookies := m.settings.Cookies
+	return func() tea.Msg {
+		client, err := academy.NewClient(cookies)
+		if err != nil {
+			return pathsLoadedMsg{err: err}
+		}
+		paths, err := academy.FetchPaths(client)
+		return pathsLoadedMsg{paths: paths, err: err}
+	}
+}
+
+func (m Model) loadStatsCmd(mode string) tea.Cmd {
+	settings := m.settings
+	return func() tea.Msg {
+		var buf bytes.Buffer
+		wantAcad := mode == "academy" || mode == "all"
+		wantLabs := mode == "labs" || mode == "all"
+		gotAny := false
+
+		if wantAcad {
+			if settings.Cookies == "" {
+				fmt.Fprintln(&buf, "\n  [!] HTB Academy requires HTB_COOKIES. Press Ctrl-E -> [1] to configure.")
+			} else if client, err := academy.NewClient(settings.Cookies); err != nil {
+				fmt.Fprintf(&buf, "\n  [!] HTB Academy cookie error: %v\n", err)
+			} else if rep, err := academy.FetchProgress(client); err != nil {
+				fmt.Fprintf(&buf, "\n  [!] HTB Academy error: %v\n", err)
+			} else {
+				RenderAcademyDashboard(&buf, rep, settings.OutputDir)
+				gotAny = true
+			}
+		}
+		if wantLabs {
+			if settings.LabsToken == "" {
+				fmt.Fprintln(&buf, "\n  [!] HTB Labs requires HTB_LABS_TOKEN.")
+				fmt.Fprintln(&buf, "      1) Generate an App Token at: https://app.hackthebox.com/profile/settings")
+				fmt.Fprintln(&buf, "      2) Press [c] (or Ctrl-E -> [8]) to save your token in .env.")
+			} else if client, err := labs.NewClient(settings.LabsToken); err != nil {
+				fmt.Fprintf(&buf, "\n  [!] HTB Labs token error: %v\n", err)
+			} else if rep, err := labs.FetchProgress(client); err != nil {
+				fmt.Fprintf(&buf, "\n  [!] HTB Labs error: %v\n", err)
+			} else {
+				RenderLabsDashboard(&buf, rep)
+				gotAny = true
+			}
+		}
+		if !gotAny && buf.Len() == 0 {
+			return statsLoadedMsg{mode: mode, err: fmt.Errorf("no progress data available")}
+		}
+		return statsLoadedMsg{mode: mode, content: buf.String()}
+	}
+}
+
+func waitDLEventCmd(ch chan dlEventMsg) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-ch
+		if !ok {
+			return dlEventMsg{finished: true}
+		}
+		return ev
+	}
+}
+
+func dlTickCmd() tea.Cmd {
+	return tea.Tick(200*time.Millisecond, func(t time.Time) tea.Msg {
+		return dlTickMsg(t)
+	})
+}
+
+func (m *Model) startExport(title string, refs []academy.ModuleRef, preSkippedPaid int) tea.Cmd {
+	if len(refs) == 0 {
+		m.statusMsg = "No unlocked/free modules to download."
+		return nil
+	}
+	if m.settings.Cookies == "" {
+		m.screen = viewConfig
+		m.cfgNotice = "Configure your HTB Academy cookie [1] first to download modules."
+		return nil
+	}
+	workers := m.settings.Workers
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(refs) {
+		workers = len(refs)
+	}
+
+	ch := make(chan dlEventMsg, 64)
+	m.screen = viewDownload
+	m.dlCh = ch
+	m.dlTitle = title
+	m.dlTotal = len(refs)
+	m.dlWorkers = workers
+	m.dlPreSkipped = preSkippedPaid
+	m.dlStartedAt = time.Now()
+	m.dlDone = 0
+	m.dlExported = 0
+	m.dlUnlocked = 0
+	m.dlExisted = 0
+	m.dlPaid = 0
+	m.dlFailed = 0
+	m.dlActiveStages = make(map[string]string)
+	m.dlRows = nil
+	m.dlRunning = true
+	m.dlAuthFailed = false
+	m.dlScroll = 0
+
+	settings := m.settings
+	go func() {
+		defer close(ch)
+		client, err := academy.NewClient(settings.Cookies)
+		if err != nil {
+			ch <- dlEventMsg{authErr: err, doneRow: &dlLogRow{kind: "ERR", idx: 1, moduleID: "-", errMsg: err.Error()}}
+			return
+		}
+
+		expOpts := academy.ExportOptions{
+			Lang:           settings.Lang,
+			LocalImages:    settings.LocalImages,
+			EmbedImages:    settings.EmbedImages,
+			GeneratePDF:    settings.GeneratePDF,
+			AutoUnlock:     true,
+			SkipExisting:   len(refs) > 1,
+			OutputRoot:     settings.OutputDir,
+			OrganizeByArea: true,
+			OnStage: func(modID, stage string) {
+				select {
+				case ch <- dlEventMsg{stageID: modID, stageName: stage}:
+				default:
+				}
+			},
+		}
+
+		jobs := make(chan academy.ModuleRef, len(refs))
+		for _, r := range refs {
+			jobs <- r
+		}
+		close(jobs)
+
+		var doneCount atomic.Int32
+		var authFail atomic.Bool
+		var wg sync.WaitGroup
+
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for target := range jobs {
+					if authFail.Load() {
+						return
+					}
+					start := time.Now()
+					res, err := academy.ExportModule(client, target, expOpts)
+					idx := int(doneCount.Add(1))
+					if err != nil {
+						var paidErr *academy.ErrModuleLockedPaid
+						if errors.As(err, &paidErr) {
+							ch <- dlEventMsg{doneRow: &dlLogRow{
+								kind: "PAID", idx: idx, moduleID: target.ID, area: target.Area,
+								title: paidErr.ModuleName, cubes: paidErr.Cubes,
+							}}
+							continue
+						}
+						if errors.Is(err, academy.ErrUnauthorized) {
+							authFail.Store(true)
+							ch <- dlEventMsg{
+								authErr: err,
+								doneRow: &dlLogRow{kind: "ERR", idx: idx, moduleID: target.ID, errMsg: err.Error()},
+							}
+							return
+						}
+						ch <- dlEventMsg{doneRow: &dlLogRow{kind: "ERR", idx: idx, moduleID: target.ID, errMsg: err.Error()}}
+						continue
+					}
+					if res.SkippedExists {
+						ch <- dlEventMsg{doneRow: &dlLogRow{
+							kind: "SKIP", idx: idx, moduleID: res.ModuleID, area: res.Area, title: res.Title,
+						}}
+						continue
+					}
+					ch <- dlEventMsg{doneRow: &dlLogRow{
+						kind: "OK", idx: idx, moduleID: res.ModuleID, area: res.Area, title: res.Title,
+						sections: res.SectionCount, hasEmb: res.EmbeddedPath != "", hasPDF: res.PDFPath != "",
+						pdfWarn: res.PDFWarning, unlocked: res.AutoUnlocked, durSeconds: time.Since(start).Seconds(),
+					}}
+				}
+			}()
+		}
+		wg.Wait()
+	}()
+
+	return tea.Batch(waitDLEventCmd(ch), dlTickCmd())
+}
+
+func (m *Model) rebuildRows() {
+	query := strings.TrimSpace(m.searchInput.Value())
+	mods := academy.FindModules(m.allModules, query)
+	if m.onlyAvail {
+		mods = academy.FilterAvailable(mods)
+	}
+	if m.activeArea != "ALL" {
+		mods = academy.FilterByArea(mods, m.activeArea)
+	}
+	if m.grouped {
+		academy.SortGroupedByArea(mods)
+	} else {
+		academy.SortByName(mods)
+	}
+
+	// Count per-area stats for headers
+	areaTot := map[string]int{}
+	areaAvail := map[string]int{}
+	areaLoc := map[string]int{}
+	for _, mod := range mods {
+		a := mod.Area
+		if a == "" {
+			a = "Other"
+		}
+		areaTot[a]++
+		if academy.IsAvailable(mod) {
+			areaAvail[a]++
+		}
+		if m.localMap[mod.Slug].Any() {
+			areaLoc[a]++
+		}
+	}
+
+	rows := make([]browserRow, 0, len(mods)+6)
+	lastArea := ""
+	for _, mod := range mods {
+		a := mod.Area
+		if a == "" {
+			a = "Other"
+		}
+		if m.grouped && a != lastArea {
+			rows = append(rows, browserRow{
+				isHeader:  true,
+				area:      a,
+				areaTot:   areaTot[a],
+				areaAvail: areaAvail[a],
+				areaLocal: areaLoc[a],
+			})
+			lastArea = a
+		}
+		rows = append(rows, browserRow{mod: mod})
+	}
+	m.rows = rows
+	if m.cursor >= len(m.rows) {
+		m.cursor = max(0, len(m.rows)-1)
+	}
+	m.clampBrowserScroll()
+}
+
+func (m *Model) rebuildPathFilter() {
+	q := strings.ToLower(strings.TrimSpace(m.pathSearch.Value()))
+	out := make([]academy.PathSummary, 0, len(m.allPaths))
+	for _, p := range m.allPaths {
+		if q == "" ||
+			strings.Contains(strings.ToLower(p.Title), q) ||
+			strings.Contains(strings.ToLower(p.Slug), q) ||
+			strings.Contains(strings.ToLower(p.CertAcronym), q) ||
+			strconv.Itoa(p.ID) == q {
+			out = append(out, p)
+		}
+	}
+	m.filteredPath = out
+	if m.pathCursor >= len(m.filteredPath) {
+		m.pathCursor = max(0, len(m.filteredPath)-1)
+	}
+	m.clampPathScroll()
+}
+
+func (m Model) listViewportHeight() int {
+	h := m.height - 9
+	if h < 6 {
+		return 6
+	}
+	return h
+}
+
+func (m *Model) clampBrowserScroll() {
+	vh := m.listViewportHeight()
+	if m.cursor < m.scrollOffset {
+		m.scrollOffset = m.cursor
+	}
+	if m.cursor >= m.scrollOffset+vh {
+		m.scrollOffset = m.cursor - vh + 1
+	}
+	if m.scrollOffset < 0 {
+		m.scrollOffset = 0
+	}
+}
+
+func (m *Model) clampPathScroll() {
+	vh := m.height - 9
+	if vh < 6 {
+		vh = 6
+	}
+	if m.pathCursor < m.pathScroll {
+		m.pathScroll = m.pathCursor
+	}
+	if m.pathCursor >= m.pathScroll+vh {
+		m.pathScroll = m.pathCursor - vh + 1
+	}
+	if m.pathScroll < 0 {
+		m.pathScroll = 0
+	}
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		if m.statsReady {
+			m.statsView.Width = max(40, msg.Width-4)
+			m.statsView.Height = max(10, msg.Height-7)
+		}
+		m.clampBrowserScroll()
+		return m, nil
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+
+	case catalogueLoadedMsg:
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+			m.screen = viewConfig
+			m.cfgNotice = "Error loading catalogue: " + msg.err.Error()
+			return m, nil
+		}
+		m.allModules = msg.modules
+		m.usedAuth = msg.usedAuth
+		m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
+		m.errMsg = ""
+		m.statusMsg = ""
+		m.rebuildRows()
+		if m.screen == viewLoading {
+			m.screen = viewBrowser
+			m.searchInput.Focus()
+		}
+		return m, nil
+
+	case pathsLoadedMsg:
+		m.pathsLoading = false
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+			return m, nil
+		}
+		m.allPaths = msg.paths
+		m.rebuildPathFilter()
+		return m, nil
+
+	case statsLoadedMsg:
+		m.statsLoading = false
+		if !m.statsReady {
+			m.statsView = viewport.New(max(40, m.width-4), max(10, m.height-7))
+			m.statsReady = true
+		}
+		if msg.err != nil {
+			m.statsView.SetContent("\n  " + stRed.Render("[!] "+msg.err.Error()))
+		} else {
+			m.statsView.SetContent(msg.content)
+		}
+		m.statsView.GotoTop()
+		return m, nil
+
+	case dlTickMsg:
+		if m.screen == viewDownload && m.dlRunning {
+			return m, dlTickCmd()
+		}
+		return m, nil
+
+	case dlEventMsg:
+		if msg.stageID != "" {
+			if msg.stageName == "" {
+				delete(m.dlActiveStages, msg.stageID)
+			} else {
+				m.dlActiveStages[msg.stageID] = msg.stageName
+			}
+			if m.dlRunning {
+				return m, waitDLEventCmd(m.dlCh)
+			}
+			return m, nil
+		}
+		if msg.doneRow != nil {
+			row := *msg.doneRow
+			delete(m.dlActiveStages, row.moduleID)
+			m.dlDone++
+			switch row.kind {
+			case "OK":
+				m.dlExported++
+				if row.unlocked {
+					m.dlUnlocked++
+				}
+			case "SKIP":
+				m.dlExisted++
+			case "PAID":
+				m.dlPaid++
+			case "ERR":
+				m.dlFailed++
+			}
+			m.dlRows = append(m.dlRows, row)
+			if msg.authErr != nil {
+				m.dlAuthFailed = true
+			}
+			// Auto-scroll to latest row
+			vis := max(5, m.height-14)
+			if len(m.dlRows) > vis {
+				m.dlScroll = len(m.dlRows) - vis
+			}
+			if m.dlRunning {
+				return m, waitDLEventCmd(m.dlCh)
+			}
+			return m, nil
+		}
+		if msg.finished {
+			m.dlRunning = false
+			m.dlActiveStages = make(map[string]string)
+			m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
+			return m, nil
+		}
+		return m, nil
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+
+	case tea.KeyMsg:
+		switch m.screen {
+		case viewLoading:
+			if msg.String() == "ctrl+c" || msg.String() == "q" {
+				return m, tea.Quit
+			}
+		case viewBrowser:
+			return m.updateBrowserKey(msg)
+		case viewPaths:
+			return m.updatePathsKey(msg)
+		case viewStats:
+			return m.updateStatsKey(msg)
+		case viewConfig:
+			return m.updateConfigKey(msg)
+		case viewDownload:
+			return m.updateDownloadKey(msg)
+		}
+	}
+	return m, nil
+}
+
+func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	switch m.screen {
+	case viewBrowser:
+		if msg.Button == tea.MouseButtonWheelUp {
+			if m.cursor > 0 {
+				m.cursor--
+				m.clampBrowserScroll()
+			}
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonWheelDown {
+			if m.cursor < len(m.rows)-1 {
+				m.cursor++
+				m.clampBrowserScroll()
+			}
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			// Rows start at Y=5 (top border + title + tabs + search + separator)
+			rowY := msg.Y - 5
+			if rowY >= 0 && rowY < m.listViewportHeight() {
+				idx := m.scrollOffset + rowY
+				if idx >= 0 && idx < len(m.rows) {
+					now := time.Now()
+					if idx == m.lastClickIdx && now.Sub(m.lastClickAt) < 450*time.Millisecond {
+						m.cursor = idx
+						m.lastClickIdx = -1
+						return m.triggerBrowserEnter()
+					}
+					m.cursor = idx
+					m.lastClickIdx = idx
+					m.lastClickAt = now
+					m.clampBrowserScroll()
+				}
+			}
+		}
+	case viewStats:
+		if m.statsReady {
+			var cmd tea.Cmd
+			m.statsView, cmd = m.statsView.Update(msg)
+			return m, cmd
+		}
+	}
+	return m, nil
+}
+
+func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		if m.searchInput.Value() != "" {
+			m.searchInput.SetValue("")
+			m.rebuildRows()
+			return m, nil
+		}
+		return m, tea.Quit
+	case "up":
+		if m.cursor > 0 {
+			m.cursor--
+			m.clampBrowserScroll()
+		}
+		return m, nil
+	case "down":
+		if m.cursor < len(m.rows)-1 {
+			m.cursor++
+			m.clampBrowserScroll()
+		}
+		return m, nil
+	case "pgup":
+		m.cursor = max(0, m.cursor-m.listViewportHeight())
+		m.clampBrowserScroll()
+		return m, nil
+	case "pgdown":
+		m.cursor = min(max(0, len(m.rows)-1), m.cursor+m.listViewportHeight())
+		m.clampBrowserScroll()
+		return m, nil
+	case "f1", "alt+0":
+		m.activeArea = "ALL"
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "f2", "alt+1":
+		m.activeArea = "Offensive"
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "f3", "alt+2":
+		m.activeArea = "Defensive"
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "f4", "alt+3":
+		m.activeArea = "General"
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "f5", "alt+4":
+		m.activeArea = "Purple"
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "f6", "alt+5":
+		m.activeArea = "LetsDefend"
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "ctrl+g":
+		m.grouped = !m.grouped
+		m.rebuildRows()
+		return m, nil
+	case "ctrl+f":
+		m.onlyAvail = !m.onlyAvail
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
+	case "ctrl+l":
+		idx := 0
+		for i, l := range config.SupportedLanguages {
+			if l.Code == m.settings.Lang {
+				idx = (i + 1) % len(config.SupportedLanguages)
+				break
+			}
+		}
+		m.settings.Lang = config.SupportedLanguages[idx].Code
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		return m, nil
+	case "ctrl+p":
+		m.settings.GeneratePDF = !m.settings.GeneratePDF
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		return m, nil
+	case "tab":
+		if m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].isHeader {
+			key := moduleKey(m.rows[m.cursor].mod)
+			if m.selectedIDs[key] {
+				delete(m.selectedIDs, key)
+			} else {
+				m.selectedIDs[key] = true
+			}
+			if m.cursor < len(m.rows)-1 {
+				m.cursor++
+				m.clampBrowserScroll()
+			}
+		}
+		return m, nil
+	case "ctrl+a":
+		for _, r := range m.rows {
+			if !r.isHeader {
+				m.selectedIDs[moduleKey(r.mod)] = true
+			}
+		}
+		return m, nil
+	case "ctrl+d":
+		m.selectedIDs = make(map[string]bool)
+		return m, nil
+	case "ctrl+r":
+		m.screen = viewLoading
+		return m, m.loadCatalogueCmd()
+	case "ctrl+e":
+		m.screen = viewConfig
+		m.cfgEditingField = 0
+		m.cfgNotice = ""
+		m.cfgDirtyCookie = false
+		return m, nil
+	case "ctrl+t":
+		m.screen = viewStats
+		m.statsLoading = true
+		return m, m.loadStatsCmd(m.statsMode)
+	case "ctrl+b":
+		m.screen = viewPaths
+		m.pathSearch.SetValue("")
+		m.pathSearch.Focus()
+		m.pathCursor = 0
+		m.pathScroll = 0
+		if len(m.allPaths) == 0 {
+			m.pathsLoading = true
+			return m, m.loadPathsCmd()
+		}
+		m.rebuildPathFilter()
+		return m, nil
+	case "enter":
+		return m.triggerBrowserEnter()
+	}
+
+	prev := m.searchInput.Value()
+	var cmd tea.Cmd
+	m.searchInput, cmd = m.searchInput.Update(msg)
+	if m.searchInput.Value() != prev {
+		m.cursor = 0
+		m.rebuildRows()
+	}
+	return m, cmd
+}
+
+func moduleKey(mod academy.Module) string {
+	if mod.ID > 0 {
+		return strconv.Itoa(mod.ID)
+	}
+	return mod.Slug
+}
+
+func (m Model) triggerBrowserEnter() (tea.Model, tea.Cmd) {
+	pubClient := academy.NewPublicClient()
+	// 1. If user multi-selected modules with Tab / Ctrl-A, export all selected modules.
+	if len(m.selectedIDs) > 0 {
+		var refs []academy.ModuleRef
+		preSkipped := 0
+		for _, mod := range m.allModules {
+			if !m.selectedIDs[moduleKey(mod)] {
+				continue
+			}
+			if m.usedAuth && !academy.IsAvailable(mod) {
+				preSkipped++
+				continue
+			}
+			if ref, err := academy.RefFromModule(pubClient, mod); err == nil {
+				refs = append(refs, ref)
+			}
+		}
+		m.selectedIDs = make(map[string]bool)
+		return m, m.startExport(fmt.Sprintf("SELECTED (%d modules)", len(refs)), refs, preSkipped)
+	}
+
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return m, nil
+	}
+	row := m.rows[m.cursor]
+
+	// 2. Clicked/Enter on an Area Header -> Bulk dump all available/free modules in that area!
+	if row.isHeader {
+		areaMods := academy.FilterByArea(m.allModules, row.area)
+		var refs []academy.ModuleRef
+		preSkipped := 0
+		for _, mod := range areaMods {
+			if m.usedAuth && !academy.IsAvailable(mod) {
+				preSkipped++
+				continue
+			}
+			if ref, err := academy.RefFromModule(pubClient, mod); err == nil {
+				refs = append(refs, ref)
+			}
+		}
+		return m, m.startExport("AREA: "+strings.ToUpper(row.area), refs, preSkipped)
+	}
+
+	// 3. Single module download
+	ref, err := academy.RefFromModule(pubClient, row.mod)
+	if err != nil {
+		m.statusMsg = "Could not resolve module: " + err.Error()
+		return m, nil
+	}
+	return m, m.startExport(row.mod.Name, []academy.ModuleRef{ref}, 0)
+}
+
+func (m Model) updatePathsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		m.screen = viewBrowser
+		m.searchInput.Focus()
+		return m, nil
+	case "up":
+		if m.pathCursor > 0 {
+			m.pathCursor--
+			m.clampPathScroll()
+		}
+		return m, nil
+	case "down":
+		if m.pathCursor < len(m.filteredPath)-1 {
+			m.pathCursor++
+			m.clampPathScroll()
+		}
+		return m, nil
+	case "enter":
+		if m.pathCursor < 0 || m.pathCursor >= len(m.filteredPath) {
+			return m, nil
+		}
+		chosen := m.filteredPath[m.pathCursor]
+		modByID := make(map[int]academy.Module, len(m.allModules))
+		for _, mod := range m.allModules {
+			modByID[mod.ID] = mod
+		}
+		var refs []academy.ModuleRef
+		preSkipped := 0
+		for _, mid := range chosen.ModuleIDs {
+			if mod, ok := modByID[mid]; ok {
+				if m.usedAuth && !academy.IsAvailable(mod) {
+					preSkipped++
+					continue
+				}
+				refs = append(refs, academy.ModuleRef{
+					ID:         strconv.Itoa(mod.ID),
+					RefererURL: fmt.Sprintf("%s/app/module/%d", academy.BaseURL, mod.ID),
+					Area:       mod.Area,
+					Slug:       mod.Slug,
+				})
+			} else {
+				idStr := strconv.Itoa(mid)
+				refs = append(refs, academy.ModuleRef{
+					ID:         idStr,
+					RefererURL: academy.BaseURL + "/app/module/" + idStr,
+				})
+			}
+		}
+		return m, m.startExport("PATH: "+chosen.Title, refs, preSkipped)
+	}
+	prev := m.pathSearch.Value()
+	var cmd tea.Cmd
+	m.pathSearch, cmd = m.pathSearch.Update(msg)
+	if m.pathSearch.Value() != prev {
+		m.pathCursor = 0
+		m.rebuildPathFilter()
+	}
+	return m, cmd
+}
+
+func (m Model) updateStatsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc", "q":
+		m.screen = viewBrowser
+		m.searchInput.Focus()
+		return m, nil
+	case "1":
+		m.statsMode = "academy"
+		m.statsLoading = true
+		return m, m.loadStatsCmd("academy")
+	case "2":
+		m.statsMode = "labs"
+		m.statsLoading = true
+		return m, m.loadStatsCmd("labs")
+	case "3":
+		m.statsMode = "all"
+		m.statsLoading = true
+		return m, m.loadStatsCmd("all")
+	case "r":
+		m.statsLoading = true
+		return m, m.loadStatsCmd(m.statsMode)
+	case "c", "ctrl+e":
+		m.screen = viewConfig
+		m.cfgEditingField = 0
+		return m, nil
+	}
+	if m.statsReady {
+		var cmd tea.Cmd
+		m.statsView, cmd = m.statsView.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.cfgEditingField != 0 {
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "esc":
+			m.cfgEditingField = 0
+			m.cfgInput.Blur()
+			return m, nil
+		case "enter":
+			val := strings.TrimSpace(m.cfgInput.Value())
+			switch m.cfgEditingField {
+			case 1:
+				if val != "" {
+					ck, loadedPath, err := config.NormalizeCookieInput(val)
+					if err != nil {
+						m.cfgNotice = "[!] " + err.Error()
+					} else {
+						m.settings.Cookies = ck
+						if loadedPath != "" {
+							m.settings.EnvPath = loadedPath
+						}
+						m.cfgDirtyCookie = true
+						m.cfgNotice = "[+] Cookie updated and saved."
+					}
+				}
+			case 6:
+				if val != "" {
+					m.settings.OutputDir = config.ExpandHome(config.TrimQuotes(val))
+					m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
+					m.cfgNotice = "[+] Output directory updated."
+				}
+			case 8:
+				if strings.EqualFold(val, "clear") {
+					m.settings.LabsToken = ""
+					m.cfgNotice = "[*] HTB Labs token cleared."
+				} else if val != "" {
+					m.settings.LabsToken = config.NormalizeLabsToken(val)
+					m.cfgNotice = "[+] HTB Labs token saved."
+				}
+			}
+			if p, err := config.Save(m.settings); err == nil {
+				m.settings.EnvPath = p
+			}
+			m.cfgEditingField = 0
+			m.cfgInput.Blur()
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.cfgInput, cmd = m.cfgInput.Update(msg)
+		return m, cmd
+	}
+
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "enter", "esc":
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		if len(m.allModules) == 0 || m.cfgDirtyCookie {
+			m.cfgDirtyCookie = false
+			m.screen = viewLoading
+			return m, m.loadCatalogueCmd()
+		}
+		m.screen = viewBrowser
+		m.searchInput.Focus()
+		return m, nil
+	case "1":
+		m.cfgEditingField = 1
+		m.cfgInput.SetValue("")
+		m.cfgInput.Placeholder = "Paste htb_academy_session, Cookie-Editor JSON, or .env path..."
+		m.cfgInput.Focus()
+		return m, nil
+	case "2":
+		idx := 0
+		for i, l := range config.SupportedLanguages {
+			if l.Code == m.settings.Lang {
+				idx = (i + 1) % len(config.SupportedLanguages)
+				break
+			}
+		}
+		m.settings.Lang = config.SupportedLanguages[idx].Code
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		m.cfgNotice = "[+] Language: " + config.LangLabel(m.settings.Lang)
+		return m, nil
+	case "3":
+		m.settings.LocalImages = !m.settings.LocalImages
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		return m, nil
+	case "4":
+		m.settings.EmbedImages = !m.settings.EmbedImages
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		return m, nil
+	case "5":
+		m.settings.GeneratePDF = !m.settings.GeneratePDF
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		return m, nil
+	case "6":
+		m.cfgEditingField = 6
+		m.cfgInput.SetValue(m.settings.OutputDir)
+		m.cfgInput.Placeholder = "~/HTB-Academy"
+		m.cfgInput.Focus()
+		return m, nil
+	case "7":
+		m.settings.Workers = (m.settings.Workers % 8) + 1
+		if p, err := config.Save(m.settings); err == nil {
+			m.settings.EnvPath = p
+		}
+		return m, nil
+	case "8":
+		m.cfgEditingField = 8
+		m.cfgInput.SetValue("")
+		m.cfgInput.Placeholder = "Paste HTB Labs App Token (or type 'clear')..."
+		m.cfgInput.Focus()
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "up", "k":
+		if m.dlScroll > 0 {
+			m.dlScroll--
+		}
+		return m, nil
+	case "down", "j":
+		vis := max(5, m.height-14)
+		if m.dlScroll < max(0, len(m.dlRows)-vis) {
+			m.dlScroll++
+		}
+		return m, nil
+	case "enter", "esc", "q":
+		if !m.dlRunning {
+			if m.dlAuthFailed {
+				m.screen = viewConfig
+				m.cfgNotice = "[!] Session expired (HTTP 401). Press [1] to paste a fresh cookie."
+				return m, nil
+			}
+			m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
+			m.rebuildRows()
+			m.screen = viewBrowser
+			m.searchInput.Focus()
+			return m, nil
+		}
+	}
+	return m, nil
+}
+
+func (m Model) sortedActiveStages() string {
+	ids := make([]string, 0, len(m.dlActiveStages))
+	for id := range m.dlActiveStages {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, fmt.Sprintf("#%s:%s", id, m.dlActiveStages[id]))
+	}
+	return strings.Join(parts, " ")
+}
