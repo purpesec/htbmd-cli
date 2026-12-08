@@ -1,8 +1,13 @@
 .idea
-dist
-.ds_store
-htbacademy2md
-htbacademy2md.exe
+.DS_Store
+dist/
+/htbmd
+/htbmd.exe
+/htbacademy2md
+/htbacademy2md.exe
+npm/node_modules/
+npm/staged/
+*.tgz
 .env
 .env.*
 !.env.example

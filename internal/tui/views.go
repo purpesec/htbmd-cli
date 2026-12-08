@@ -1,0 +1,568 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/purpesec/htbmd-cli/internal/academy"
+	"github.com/purpesec/htbmd-cli/internal/config"
+)
+
+func (m Model) View() string {
+	switch m.screen {
+	case viewLoading:
+		return m.renderLoading()
+	case viewBrowser:
+		return m.renderBrowser()
+	case viewPaths:
+		return m.renderPaths()
+	case viewStats:
+		return m.renderStats()
+	case viewConfig:
+		return m.renderConfig()
+	case viewDownload:
+		return m.renderDownload()
+	default:
+		return ""
+	}
+}
+
+func (m Model) renderLoading() string {
+	var b strings.Builder
+	b.WriteString("\n")
+	b.WriteString(stHTB.Render(AsciiBanner))
+	b.WriteString("\n")
+	b.WriteString(stDim.Render("  :: HTB ACADEMY & LABS CLI // NATIVE GO BINARY ::"))
+	b.WriteString("\n\n")
+	b.WriteString(fmt.Sprintf("  %s %s\n", m.spin.View(), stText.Render("Syncing HTB Academy catalogue...")))
+	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Config:"), stDim.Render(config.ShortenHome(m.settings.EnvPath))))
+	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Output:"), stDim.Render(config.ShortenHome(m.settings.OutputDir))))
+	return b.String()
+}
+
+func (m Model) renderBrowser() string {
+	// Area counts for live pill tabs
+	counts := map[string]int{"ALL": 0}
+	for _, mod := range m.allModules {
+		if m.onlyAvail && !academy.IsAvailable(mod) {
+			continue
+		}
+		counts["ALL"]++
+		a := mod.Area
+		if a == "" {
+			a = "Other"
+		}
+		counts[a]++
+	}
+
+	tabDefs := []struct{ key, lbl, area string }{
+		{"F1", "ALL", "ALL"},
+		{"F2", "OFF", "Offensive"},
+		{"F3", "DEF", "Defensive"},
+		{"F4", "GEN", "General"},
+		{"F5", "PUR", "Purple"},
+		{"F6", "LD", "LetsDefend"},
+	}
+	var tabParts []string
+	for _, t := range tabDefs {
+		txt := fmt.Sprintf("%s:%s(%d)", t.key, t.lbl, counts[t.area])
+		if strings.EqualFold(m.activeArea, t.area) {
+			tabParts = append(tabParts, stTabOn.Render(txt))
+		} else {
+			tabParts = append(tabParts, stTabOff.Render(txt))
+		}
+	}
+
+	langTag := m.settings.Lang
+	if langTag == "" {
+		langTag = "en"
+	}
+	var fmts []string
+	if m.settings.LocalImages {
+		fmts = append(fmts, "MD")
+	} else {
+		fmts = append(fmts, "URL")
+	}
+	if m.settings.EmbedImages {
+		fmts = append(fmts, "EMB")
+	}
+	if m.settings.GeneratePDF {
+		fmts = append(fmts, "PDF")
+	}
+	flt := ""
+	if m.onlyAvail {
+		flt = " " + stYellow.Render("[FREE/OPEN]")
+	}
+	selCount := ""
+	if len(m.selectedIDs) > 0 {
+		selCount = " " + stHTB.Render(fmt.Sprintf("[SEL:%d]", len(m.selectedIDs)))
+	}
+
+	topHeader := stHTB.Render("[ HTB ACADEMY & LABS // CLI CONSOLE ]") + "  " +
+		stDim.Render(fmt.Sprintf("%s | %s", langTag, strings.Join(fmts, "+"))) + flt + selCount
+	tabsLine := strings.Join(tabParts, " ")
+
+	showSide := m.width >= 96
+	rightW := 0
+	if showSide {
+		rightW = min(40, max(34, m.width*36/100))
+	}
+	leftW := m.width - rightW - 4
+	if showSide {
+		leftW -= 2
+	}
+	if leftW < 40 {
+		leftW = 40
+	}
+
+	// Render scrollable module rows
+	vh := m.listViewportHeight()
+	var listLines []string
+	end := min(len(m.rows), m.scrollOffset+vh)
+	nameMax := max(18, leftW-28)
+
+	for i := m.scrollOffset; i < end; i++ {
+		r := m.rows[i]
+		isCur := i == m.cursor
+		var line string
+		if r.isHeader {
+			hdr := fmt.Sprintf("===[ %s ]=== [tot:%d open:%d local:%d] <Enter=dump>",
+				strings.ToUpper(r.area), r.areaTot, r.areaAvail, r.areaLocal)
+			hdr = Truncate(hdr, leftW-3)
+			if isCur {
+				line = stRowSel.Width(leftW).Render("> " + hdr)
+			} else {
+				line = areaStyle(r.area).Bold(true).Render("  " + hdr)
+			}
+		} else {
+			mod := r.mod
+			ptr := " "
+			if isCur {
+				ptr = ">"
+			}
+			mark := " "
+			if m.selectedIDs[moduleKey(mod)] {
+				mark = "+"
+			}
+			idStr := "  -"
+			if mod.ID > 0 {
+				idStr = fmt.Sprintf("%3d", mod.ID)
+			}
+			badge := m.moduleBadge(mod)
+			shortName := Truncate(mod.Name, nameMax)
+			paddedName := fmt.Sprintf("%-*s", nameMax, shortName)
+			if isCur {
+				plain := fmt.Sprintf("%s%s #%s %s %s %s",
+					ptr, mark, idStr, academy.AreaShortTag(mod.Area), paddedName, badgePlain(mod, m.localMap[mod.Slug].Any()))
+				line = stRowSel.Width(leftW).Render(Truncate(plain, leftW))
+			} else {
+				line = fmt.Sprintf("%s%s %s %s %s %s",
+					stDim.Render(ptr),
+					stHTB.Render(mark),
+					stDim.Render("#"+idStr),
+					areaStyle(mod.Area).Render(academy.AreaShortTag(mod.Area)),
+					stText.Render(paddedName),
+					badge)
+			}
+		}
+		listLines = append(listLines, line)
+	}
+	for len(listLines) < vh {
+		listLines = append(listLines, "")
+	}
+
+	leftContent := strings.Join([]string{
+		m.searchInput.View(),
+		stDim.Render(strings.Repeat("-", max(10, leftW))),
+		strings.Join(listLines, "\n"),
+	}, "\n")
+	leftPane := stBox.Width(leftW).Height(vh + 3).Render(leftContent)
+
+	var body string
+	if showSide {
+		rightPane := stBox.Width(rightW).Height(vh + 3).Render(m.renderTargetInfo(rightW - 2))
+		body = lipgloss.JoinHorizontal(lipgloss.Top, leftPane, " ", rightPane)
+	} else {
+		body = leftPane
+	}
+
+	footer1 := stDim.Render("[Enter/2xClic] Dump  [Tab] Multi  [^A] All  [^B] Paths  [^T] Stats  [^E] Config")
+	footer2 := stDim.Render("[^G] Group  [^F] Free  [^L] Lang  [^P] PDF  [^R] Sync  [Esc] Quit")
+	if m.statusMsg != "" {
+		footer2 = stYellow.Render("[*] " + m.statusMsg)
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left, topHeader, tabsLine, body, footer1, footer2)
+}
+
+func badgePlain(mod academy.Module, isLocal bool) string {
+	prog := ""
+	if mod.Progress >= 100 {
+		prog = " [100%]"
+	} else if mod.Progress > 0 {
+		prog = fmt.Sprintf(" [%d%%]", mod.Progress)
+	}
+	if isLocal {
+		return "[LOCAL]" + prog
+	}
+	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
+		return "[OPEN]" + prog
+	}
+	if mod.CostCubes != nil && *mod.CostCubes == 0 {
+		return "[FREE]" + prog
+	}
+	if mod.CostCubes != nil {
+		return fmt.Sprintf("[%dc]", *mod.CostCubes)
+	}
+	return "[PUB]"
+}
+
+func (m Model) moduleBadge(mod academy.Module) string {
+	prog := ""
+	if mod.Progress >= 100 {
+		prog = " " + stGreen.Render("[100%]")
+	} else if mod.Progress > 0 {
+		prog = " " + stCyan.Render(fmt.Sprintf("[%d%%]", mod.Progress))
+	}
+	if m.localMap[mod.Slug].Any() {
+		return stHTB.Render("[LOCAL]") + prog
+	}
+	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
+		return stGreen.Render("[OPEN] ") + prog
+	}
+	if mod.CostCubes != nil && *mod.CostCubes == 0 {
+		return stYellow.Render("[FREE] ") + prog
+	}
+	if mod.CostCubes != nil {
+		return stDim.Render(fmt.Sprintf("[%dc]", *mod.CostCubes))
+	}
+	return stDim.Render("[PUB]  ")
+}
+
+func (m Model) renderTargetInfo(w int) string {
+	if w < 20 {
+		w = 20
+	}
+	sep := stDim.Render(strings.Repeat("-", w))
+	if m.cursor < 0 || m.cursor >= len(m.rows) {
+		return stHTB.Render("[ TARGET INFO ]") + "\n" + sep + "\n" + stDim.Render("No module selected.")
+	}
+	row := m.rows[m.cursor]
+	if row.isHeader {
+		return strings.Join([]string{
+			stHTB.Render("[+] BULK DUMP :: " + strings.ToUpper(row.area)),
+			sep,
+			fmt.Sprintf("%s %d/%d avail (%d local)", stDim.Render("SCOPE :"), row.areaAvail, row.areaTot, row.areaLocal),
+			fmt.Sprintf("%s %s/%s/", stDim.Render("DIR   :"), config.ShortenHome(m.settings.OutputDir), row.area),
+			"",
+			stHTB.Render("[*] <Enter> / Double-Click:"),
+			"  Dump all open/free modules",
+			"  in " + row.area + " (parallel).",
+			"",
+			stDim.Render("[+] Auto-unlocks free (0c)"),
+			stDim.Render("[-] Skips paid Cubes safely"),
+			stDim.Render("[*] Skips existing files"),
+			stDim.Render("[+] Out: .md, -embedded, .pdf"),
+		}, "\n")
+	}
+
+	mod := row.mod
+	art := m.localMap[mod.Slug]
+	diffFmt := stDim.Render("[----] " + mod.Difficulty)
+	switch mod.Difficulty {
+	case "Fundamental":
+		diffFmt = stGreen.Render("[#---] Fundamental")
+	case "Easy":
+		diffFmt = stHTB.Render("[##--] Easy")
+	case "Medium":
+		diffFmt = stYellow.Render("[###-] Medium")
+	case "Hard":
+		diffFmt = stRed.Render("[####] Hard")
+	}
+
+	accessFmt := stDim.Render("[*] PUBLIC")
+	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
+		accessFmt = stGreen.Render("[+] UNLOCKED")
+	} else if mod.CostCubes != nil && *mod.CostCubes == 0 {
+		accessFmt = stYellow.Render("[*] FREE (auto-unlock)")
+	} else if mod.CostCubes != nil {
+		accessFmt = stRed.Render(fmt.Sprintf("[-] LOCKED (%dc · skip)", *mod.CostCubes))
+	}
+
+	secTxt := ""
+	if mod.SectionsCount > 0 {
+		secTxt = fmt.Sprintf(" (%d/%d)", mod.CompletedSections, mod.SectionsCount)
+	}
+	progFmt := stHTB.Render(ProgressBar(float64(mod.Progress), 8)) +
+		fmt.Sprintf(" %d%%", mod.Progress) + stDim.Render(secTxt)
+
+	chk := func(ok bool) string {
+		if ok {
+			return stHTB.Render("[x] saved")
+		}
+		return stDim.Render("[ ] missing")
+	}
+
+	idTxt := "-"
+	if mod.ID > 0 {
+		idTxt = fmt.Sprintf("#%d", mod.ID)
+	}
+	shortURL := strings.TrimPrefix(mod.PreviewURL, "https://")
+	areaDir := mod.Area
+	if areaDir == "" {
+		areaDir = "Other"
+	}
+
+	return strings.Join([]string{
+		stHTB.Render(Truncate(mod.Name, w)),
+		sep,
+		fmt.Sprintf("%s %s  %s %s", stDim.Render("ID    :"), stBold.Render(idTxt), stDim.Render("AREA:"), stBold.Render(areaDir)),
+		fmt.Sprintf("%s %s", stDim.Render("LEVEL :"), diffFmt),
+		fmt.Sprintf("%s %s", stDim.Render("ACCESS:"), accessFmt),
+		fmt.Sprintf("%s %s", stDim.Render("PROG  :"), progFmt),
+		"",
+		stBold.Render("LOCAL ARTIFACTS"),
+		fmt.Sprintf("  .md + images : %s", chk(art.MD)),
+		fmt.Sprintf("  -embedded.md : %s", chk(art.Embedded)),
+		fmt.Sprintf("  .pdf         : %s", chk(art.PDF)),
+		"",
+		stDim.Render("DIR:"),
+		"  " + Truncate(config.ShortenHome(m.settings.OutputDir)+"/"+areaDir+"/", w-2),
+		"  " + Truncate(mod.Slug+"/", w-2),
+		stDim.Render("URL:"),
+		"  " + Truncate(shortURL, w-2),
+	}, "\n")
+}
+
+func (m Model) renderPaths() string {
+	w := max(60, m.width-4)
+	vh := max(6, m.height-9)
+	header := stHTB.Render("[ HTB ACADEMY // PATHS BULK DUMP ]") + "  " +
+		stDim.Render("[Enter] Dump all available modules in Path  [Esc] Back")
+
+	if m.pathsLoading {
+		return header + "\n\n  " + m.spin.View() + " Loading HTB Academy Paths..."
+	}
+
+	var lines []string
+	end := min(len(m.filteredPath), m.pathScroll+vh)
+	titleMax := max(20, w-36)
+	for i := m.pathScroll; i < end; i++ {
+		pt := m.filteredPath[i]
+		mark := " "
+		if pt.Enrolled {
+			mark = "*"
+		}
+		cert := "----"
+		if pt.CertAcronym != "" {
+			cert = pt.CertAcronym
+		}
+		ptype := "SKL"
+		if pt.Type == "job_role" {
+			ptype = "JOB"
+		}
+		rowTxt := fmt.Sprintf(" %s #%3d %s [%-4s] %-*s %5.1f%% (%2d mods)",
+			mark, pt.ID, ptype, cert, titleMax, Truncate(pt.Title, titleMax), pt.Progress, pt.ModulesCount)
+		if i == m.pathCursor {
+			lines = append(lines, stRowSel.Width(w-2).Render(">"+Truncate(rowTxt, w-3)))
+		} else {
+			lines = append(lines, " "+stText.Render(Truncate(rowTxt, w-3)))
+		}
+	}
+	for len(lines) < vh {
+		lines = append(lines, "")
+	}
+	box := stBox.Width(w).Render(strings.Join([]string{
+		m.pathSearch.View(),
+		stDim.Render(strings.Repeat("-", w-2)),
+		strings.Join(lines, "\n"),
+	}, "\n"))
+	return lipgloss.JoinVertical(lipgloss.Left, header, box, stDim.Render("(* = enrolled path · Auto-unlocks free modules, skips paid Cubes)"))
+}
+
+func (m Model) renderStats() string {
+	tab := func(k, label, id string) string {
+		txt := fmt.Sprintf("[%s] %s", k, label)
+		if m.statsMode == id {
+			return stTabOn.Render(txt)
+		}
+		return stTabOff.Render(txt)
+	}
+	header := stHTB.Render("[ HTB TELEMETRY & PROGRESS ]") + "  " +
+		tab("1", "Academy", "academy") + " " +
+		tab("2", "Labs", "labs") + " " +
+		tab("3", "Combined", "all")
+
+	footer := stDim.Render("[1/2/3] Switch Tab  [Up/Down/PgUp/PgDn] Scroll  [r] Refresh  [c] Config  [Esc] Back")
+	if m.statsLoading {
+		return header + "\n\n  " + m.spin.View() + " Fetching live telemetry...\n\n" + footer
+	}
+	if !m.statsReady {
+		return header + "\n\n  " + stDim.Render("No telemetry loaded.") + "\n\n" + footer
+	}
+	box := stBox.Width(max(44, m.width-2)).Render(m.statsView.View())
+	return lipgloss.JoinVertical(lipgloss.Left, header, box, footer)
+}
+
+func (m Model) renderConfig() string {
+	envPath := m.settings.EnvPath
+	if envPath == "" {
+		envPath = config.DefaultEnvPath() + " (new)"
+	}
+
+	var b strings.Builder
+	b.WriteString(stHTB.Render(AsciiBanner) + "\n")
+	b.WriteString(stDim.Render("  :: CONFIGURATION WIZARD & SETTINGS ::") + "\n\n")
+
+	rows := []string{
+		fmt.Sprintf("%s %s", stCyan.Render("Config (.env):"), stBold.Render(envPath)),
+		stDim.Render(strings.Repeat("-", 66)),
+		fmt.Sprintf("%s Academy Cookie : %s", stHTB.Render("[1]"), stText.Render(config.MaskCookie(m.settings.Cookies))),
+		fmt.Sprintf("%s Idioma         : %s", stHTB.Render("[2]"), stText.Render(config.LangLabel(m.settings.Lang))),
+		fmt.Sprintf("%s MD local       : %s", stHTB.Render("[3]"), boolStyled(m.settings.LocalImages)+" (images/)"),
+		fmt.Sprintf("%s MD embedded    : %s", stHTB.Render("[4]"), boolStyled(m.settings.EmbedImages)+" (Base64)"),
+		fmt.Sprintf("%s PDF            : %s", stHTB.Render("[5]"), boolStyled(m.settings.GeneratePDF)+stDim.Render(" (engine: "+m.pdfEngine+")")),
+		fmt.Sprintf("%s Destino        : %s", stHTB.Render("[6]"), stText.Render(config.ShortenHome(m.settings.OutputDir))),
+		fmt.Sprintf("%s Workers        : %s", stHTB.Render("[7]"), stText.Render(fmt.Sprintf("%d parallel", m.settings.Workers))),
+		fmt.Sprintf("%s HTB Labs Token : %s", stHTB.Render("[8]"), stText.Render(config.MaskToken(m.settings.LabsToken))),
+	}
+
+	b.WriteString(stBox.Width(min(74, max(50, m.width-4))).Padding(0, 1).Render(strings.Join(rows, "\n")))
+	b.WriteString("\n\n")
+
+	if m.cfgNotice != "" {
+		b.WriteString("  " + stYellow.Render(m.cfgNotice) + "\n\n")
+	}
+
+	if m.cfgEditingField != 0 {
+		promptTitle := ""
+		switch m.cfgEditingField {
+		case 1:
+			promptTitle = "Paste htb_academy_session, Cookie-Editor JSON, or .env path:"
+		case 6:
+			promptTitle = "Enter output directory path:"
+		case 8:
+			promptTitle = "Paste HTB Labs App Token (https://app.hackthebox.com/profile/settings):"
+		}
+		b.WriteString("  " + stHTB.Render(promptTitle) + "\n")
+		b.WriteString("  " + m.cfgInput.View() + "\n")
+		b.WriteString("  " + stDim.Render("[Enter] Save   [Esc] Cancel") + "\n")
+	} else {
+		b.WriteString("  " + stHTB.Render("[Enter]") + stText.Render(" Open Modules Console   ") +
+			stHTB.Render("[1-8]") + stText.Render(" Edit Setting   ") +
+			stDim.Render("[Ctrl-C] Quit") + "\n")
+	}
+	return b.String()
+}
+
+func boolStyled(v bool) string {
+	if v {
+		return stHTB.Render("ON ")
+	}
+	return stDim.Render("OFF")
+}
+
+func (m Model) renderDownload() string {
+	w := max(64, m.width-4)
+	pct := 0.0
+	if m.dlTotal > 0 {
+		pct = float64(m.dlDone) * 100.0 / float64(m.dlTotal)
+	}
+	elapsed := FormatDurationMMSS(time.Since(m.dlStartedAt))
+
+	header := stHTB.Render("[+] HTB EXPORT ENGINE") + "  " +
+		stDim.Render("|") + "  " + stBold.Render(m.dlTitle) + "  " +
+		stDim.Render(fmt.Sprintf("| %d workers | %s", m.dlWorkers, config.ShortenHome(m.settings.OutputDir)))
+
+	var statusBar string
+	if m.dlRunning {
+		stages := Truncate(m.sortedActiveStages(), max(16, w-46))
+		statusBar = fmt.Sprintf("  %s %s %2d/%-2d (%3.0f%%) %s %s %s %s",
+			m.spin.View(),
+			stHTB.Render(ProgressBar(pct, 20)),
+			m.dlDone, m.dlTotal, pct,
+			stDim.Render("|"), elapsed,
+			stDim.Render("|"), stCyan.Render(stages))
+	} else {
+		statusBar = fmt.Sprintf("  %s %s %2d/%-2d (100%%) %s elapsed %s",
+			stHTB.Render("[+]"),
+			stHTB.Render(ProgressBar(100, 20)),
+			m.dlDone, m.dlTotal,
+			stDim.Render("|"), elapsed)
+	}
+
+	vis := max(6, m.height-14)
+	start := m.dlScroll
+	if start > len(m.dlRows) {
+		start = len(m.dlRows)
+	}
+	end := min(len(m.dlRows), start+vis)
+	titleMax := max(18, w-44)
+
+	var rows []string
+	for _, r := range m.dlRows[start:end] {
+		idxTxt := stDim.Render(fmt.Sprintf("[%2d/%-2d]", r.idx, m.dlTotal))
+		idTxt := stDim.Render(fmt.Sprintf("#%3s", r.moduleID))
+		switch r.kind {
+		case "OK":
+			badges := stGreen.Render("[MD]")
+			if r.hasEmb {
+				badges += stCyan.Render("[EMB]")
+			}
+			if r.hasPDF {
+				badges += stHTB.Render("[PDF]")
+			} else if r.pdfWarn != "" {
+				badges += stYellow.Render("[NO-PDF]")
+			}
+			unl := ""
+			if r.unlocked {
+				unl = " " + stYellow.Render("*unlock")
+			}
+			rows = append(rows, fmt.Sprintf("  %s %s %s %s %-*s %s %s %s%s",
+				idxTxt, stHTB.Render("[OK  ]"), idTxt, areaStyle(r.area).Render(academy.AreaShortTag(r.area)),
+				titleMax, Truncate(r.title, titleMax),
+				stDim.Render(fmt.Sprintf("%2ds", r.sections)),
+				badges, stDim.Render(fmt.Sprintf("%.1fs", r.durSeconds)), unl))
+		case "SKIP":
+			rows = append(rows, fmt.Sprintf("  %s %s %s %s %-*s %s",
+				idxTxt, stCyan.Render("[SKIP]"), idTxt, areaStyle(r.area).Render(academy.AreaShortTag(r.area)),
+				titleMax, Truncate(r.title, titleMax), stDim.Render("already local")))
+		case "PAID":
+			rows = append(rows, fmt.Sprintf("  %s %s %s %s %-*s %s",
+				idxTxt, stYellow.Render("[PAID]"), idTxt, areaStyle(r.area).Render(academy.AreaShortTag(r.area)),
+				titleMax, Truncate(r.title, titleMax), stDim.Render(fmt.Sprintf("%d Cubes (skipped)", r.cubes))))
+		case "ERR":
+			rows = append(rows, fmt.Sprintf("  %s %s %s %s",
+				idxTxt, stRed.Render("[ERR ]"), idTxt, stRed.Render(Truncate(r.errMsg, w-24))))
+		}
+	}
+	for len(rows) < vis {
+		rows = append(rows, "")
+	}
+
+	tableBox := stBox.Width(w).Render(strings.Join(rows, "\n"))
+
+	var footer string
+	if m.dlRunning {
+		footer = stDim.Render("  Downloading concurrently... [Up/Down] Scroll  [Ctrl-C] Abort")
+	} else {
+		summary := fmt.Sprintf("  Exported: %s (%d auto-unlocked) | Local: %s | Paid/Skip: %s | Errors: %s  ->  %s",
+			stHTB.Render(fmt.Sprintf("%d", m.dlExported)),
+			m.dlUnlocked,
+			stCyan.Render(fmt.Sprintf("%d", m.dlExisted)),
+			stYellow.Render(fmt.Sprintf("%d", m.dlPaid+m.dlPreSkipped)),
+			func() string {
+				if m.dlFailed > 0 {
+					return stRed.Render(fmt.Sprintf("%d", m.dlFailed))
+				}
+				return stGreen.Render("0")
+			}(),
+			stBold.Render(config.ShortenHome(m.settings.OutputDir)))
+		footer = stBoxHTB.Width(w).Render(summary) + "\n" +
+			stHTB.Render("  [Enter / Esc]") + stText.Render(" Return to htbmd console")
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left, header, statusBar, tableBox, footer)
+}

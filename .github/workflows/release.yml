@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Stage npm packages (Option A optionalDependencies)
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          node npm/scripts/stage-packages.mjs --version "$VERSION" --dist dist --out npm/staged
+
+      - name: Publish platform packages & main htbmd package to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "[!] Neither NPM_TOKEN nor NPM secret is set; skipping npm publish."
+            exit 0
+          fi
+          for pkg in npm/staged/htbmd-*; do
+            echo "Publishing $pkg..."
+            (cd "$pkg" && npm publish --access public)
+          done
+          sleep 2
+          echo "Publishing main package npm/staged/htbmd..."
+          (cd npm/staged/htbmd && npm publish --access public)
