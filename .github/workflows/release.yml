@@ -40,13 +40,17 @@ jobs:
           node npm/scripts/stage-packages.mjs --version "$VERSION" --dist dist --out npm/staged
 
       - name: Publish platform packages & main htbmd package to npm
-        if: ${{ secrets.NPM_TOKEN != '' }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM }}
         run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "[!] Neither NPM_TOKEN nor NPM secret is set; skipping npm publish."
+            exit 0
+          fi
           for pkg in npm/staged/htbmd-*; do
             echo "Publishing $pkg..."
             (cd "$pkg" && npm publish --access public)
           done
+          sleep 2
           echo "Publishing main package npm/staged/htbmd..."
           (cd npm/staged/htbmd && npm publish --access public)
