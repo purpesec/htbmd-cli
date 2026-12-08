@@ -98,8 +98,9 @@ function copyIfExists(src, dst) {
 
 const opts = parseArgs(process.argv.slice(2));
 const basePkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "npm", "package.json"), "utf8"));
-const pkgName = opts.scope ? `${opts.scope}/htbmd` : "htbmd";
-const subPrefix = opts.platformScope ? `${opts.platformScope}/htbmd` : pkgName;
+const baseName = basePkg.name || "htb2md";
+const pkgName = opts.scope ? `${opts.scope}/${baseName}` : baseName;
+const subPrefix = opts.platformScope ? `${opts.platformScope}/htbmd` : `${pkgName}`;
 
 fs.rmSync(opts.out, { recursive: true, force: true });
 fs.mkdirSync(opts.out, { recursive: true });

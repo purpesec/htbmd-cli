@@ -31,10 +31,10 @@ Herramienta **CLI / TUI multiplataforma** escrita en Go para **Hack The Box Acad
 ### Opción 1: npm (recomendada — Windows, Linux y macOS)
 
 ```bash
-npm install -g htbmd
+npm install -g htb2md
 ```
 
-npm instala automáticamente solo el binario nativo de tu sistema operativo y arquitectura (`htbmd-win32-x64`, `htbmd-linux-x64`, `htbmd-linux-arm64`, `htbmd-darwin-arm64`, etc.) sin necesidad de tener Go instalado.
+Instala los comandos `htb2md` y `htbmd` de forma global. npm descarga automáticamente solo el binario nativo de tu sistema operativo y arquitectura (`@purpesec/htbmd-win32-x64`, `@purpesec/htbmd-linux-x64`, `@purpesec/htbmd-linux-arm64`, `@purpesec/htbmd-darwin-arm64`, etc.) sin necesidad de tener Go instalado.
 
 ### Opción 2: Go
 
@@ -158,7 +158,7 @@ El flujo `.github/workflows/release.yml` automatiza todo al crear un tag `v*`:
    git tag v1.0.0
    git push origin v1.0.0
    ```
-3. GitHub Actions compila los 6 binarios con GoReleaser, genera los subpaquetes `htbmd-<os>-<arch>` y publica `htbmd` en npmjs.com.
+3. GitHub Actions compila los 6 binarios con GoReleaser, genera los subpaquetes `@purpesec/htbmd-<os>-<arch>` y publica `htb2md` en npmjs.com.
 
 ---
 
