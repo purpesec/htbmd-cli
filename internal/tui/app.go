@@ -40,6 +40,15 @@ const (
 	viewDownload
 )
 
+var appVersion = "dev"
+
+// SetAppVersion injects the build version so the TUI can check npm for updates.
+func SetAppVersion(v string) {
+	if strings.TrimSpace(v) != "" {
+		appVersion = strings.TrimSpace(v)
+	}
+}
+
 type homeMenuItem struct {
 	key   string
 	title string
@@ -117,6 +126,10 @@ type loginEventMsg struct {
 	err    error
 }
 
+type updateAvailableMsg struct {
+	latest string
+}
+
 type Model struct {
 	width  int
 	height int
@@ -132,9 +145,12 @@ type Model struct {
 	errMsg        string
 
 	// Home & Areas menu state
-	homeCursor int
-	homeNotice string
-	areaCursor int
+	homeCursor    int
+	homeNotice    string
+	areaCursor    int
+	latestVersion string
+	bgSyncing     bool
+	syncedOnce    bool
 
 	// Loading spinner
 	spin spinner.Model
@@ -148,8 +164,8 @@ type Model struct {
 	selectedIDs  map[string]bool
 	activeArea   string // "ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"
 	activeDiff   string // "", "Fundamental", "Easy", "Medium", "Hard"
+	statusFilter string // "", "avail", "pending", "in_progress", "fav", "local"
 	grouped      bool
-	onlyAvail    bool
 	searchActive bool
 	searchInput  textinput.Model
 	lastClickIdx int
@@ -249,7 +265,7 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 	}
 
 	bName, _ := markdown.FindChromiumBrowser()
-	return Model{
+	m := Model{
 		width:          110,
 		height:         32,
 		screen:         initialScreen,
@@ -273,14 +289,28 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		dlActiveStages: make(map[string]string),
 		lastClickIdx:   -1,
 	}
+	// Preload local catalogue cache for instant (<50ms) Descargas opening.
+	if cachedMods, cachedAuth, _, err := academy.LoadCatalogueCache(); err == nil && len(cachedMods) > 0 {
+		m.allModules = cachedMods
+		m.usedAuth = cachedAuth
+		m.rebuildRows()
+	}
+	return m
 }
 
 func (m Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.spin.Tick, textinput.Blink}
+	cmds := []tea.Cmd{m.spin.Tick, textinput.Blink, checkUpdateCmd()}
 	if m.screen == viewLoading {
 		cmds = append(cmds, m.loadCatalogueCmd())
 	}
 	return tea.Batch(cmds...)
+}
+
+func checkUpdateCmd() tea.Cmd {
+	cur := appVersion
+	return func() tea.Msg {
+		return updateAvailableMsg{latest: config.CheckLatestVersion(cur)}
+	}
 }
 
 func (m Model) loadCatalogueCmd() tea.Cmd {
@@ -506,11 +536,34 @@ func (m *Model) startExport(title string, refs []academy.ModuleRef, preSkippedPa
 	return tea.Batch(waitDLEventCmd(ch), dlTickCmd())
 }
 
+func (m Model) matchesStatusFilter(mod academy.Module) bool {
+	switch m.statusFilter {
+	case "avail":
+		return academy.IsAvailable(mod)
+	case "pending":
+		return academy.IsAvailable(mod) && !m.localMap[mod.Slug].Any()
+	case "in_progress":
+		return mod.Progress > 0 && mod.Progress < 100
+	case "fav":
+		return mod.IsFavourite
+	case "local":
+		return m.localMap[mod.Slug].Any()
+	default:
+		return true
+	}
+}
+
 func (m *Model) rebuildRows() {
 	query := strings.TrimSpace(m.searchInput.Value())
 	mods := academy.FindModules(m.allModules, query)
-	if m.onlyAvail {
-		mods = academy.FilterAvailable(mods)
+	if m.statusFilter != "" {
+		filtered := make([]academy.Module, 0, len(mods))
+		for _, mod := range mods {
+			if m.matchesStatusFilter(mod) {
+				filtered = append(filtered, mod)
+			}
+		}
+		mods = filtered
 	}
 	if m.activeDiff != "" {
 		mods = academy.FilterByDifficulty(mods, m.activeDiff)
@@ -648,15 +701,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 
+	case updateAvailableMsg:
+		if msg.latest != "" {
+			m.latestVersion = msg.latest
+		}
+		return m, nil
+
 	case catalogueLoadedMsg:
+		m.bgSyncing = false
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
-			m.screen = viewHome
-			m.homeNotice = "[!] Error cargando catalogo: " + msg.err.Error()
+			if m.screen == viewLoading {
+				m.screen = viewHome
+				m.homeNotice = "[!] Error cargando catalogo: " + msg.err.Error()
+			}
 			return m, nil
 		}
 		m.allModules = msg.modules
 		m.usedAuth = msg.usedAuth
+		m.syncedOnce = true
+		_ = academy.SaveCatalogueCache(msg.modules, msg.usedAuth)
 		m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
 		m.errMsg = ""
 		m.statusMsg = ""
@@ -799,6 +863,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.dlFinishedAt = time.Now()
 			m.dlActiveStages = make(map[string]string)
 			m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
+			if m.dlExported > 0 {
+				if _, err := markdown.RebuildVaultIndex(m.settings.OutputDir); err == nil {
+					m.dlOpenNotice = "[+] INDEX.md actualizado (listo para Obsidian)"
+				}
+			}
 			return m, nil
 		}
 		return m, nil
@@ -1082,6 +1151,10 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 			return m, m.loadCatalogueCmd()
 		}
 		m.screen = viewBrowser
+		if !m.syncedOnce && !m.bgSyncing {
+			m.bgSyncing = true
+			return m, m.loadCatalogueCmd()
+		}
 		return m, nil
 
 	case 2: // Paths
@@ -1107,6 +1180,10 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 			return m, m.loadCatalogueCmd()
 		}
 		m.screen = viewAreas
+		if !m.syncedOnce && !m.bgSyncing {
+			m.bgSyncing = true
+			return m, m.loadCatalogueCmd()
+		}
 		return m, nil
 	}
 	return m, nil
@@ -1282,9 +1359,53 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.rebuildRows()
 		return m, nil
 	case "ctrl+f", "f":
-		m.onlyAvail = !m.onlyAvail
+		switch m.statusFilter {
+		case "":
+			m.statusFilter = "avail"
+		case "avail":
+			m.statusFilter = "pending"
+		case "pending":
+			m.statusFilter = "in_progress"
+		case "in_progress":
+			m.statusFilter = "fav"
+		case "fav":
+			m.statusFilter = "local"
+		default:
+			m.statusFilter = ""
+		}
 		m.cursor = 0
 		m.rebuildRows()
+		return m, nil
+	case "o":
+		if m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].isHeader {
+			mod := m.rows[m.cursor].mod
+			art := m.localMap[mod.Slug]
+			if art.Any() && art.Dir != "" {
+				if err := openFolder(art.Dir); err != nil {
+					m.statusMsg = "Error abriendo carpeta: " + err.Error()
+				} else {
+					m.statusMsg = "Carpeta abierta: " + config.ShortenHome(art.Dir)
+				}
+			} else {
+				m.statusMsg = "Este modulo aun no esta descargado en local (pulsa Enter para bajarlo)."
+			}
+		}
+		return m, nil
+	case "w":
+		if m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].isHeader {
+			mod := m.rows[m.cursor].mod
+			targetURL := mod.PreviewURL
+			if mod.ID > 0 {
+				targetURL = fmt.Sprintf("%s/app/module/%d", academy.BaseURL, mod.ID)
+			}
+			if targetURL != "" {
+				if err := openTarget(targetURL); err != nil {
+					m.statusMsg = "Error abriendo web: " + err.Error()
+				} else {
+					m.statusMsg = "Abierto en navegador: " + targetURL
+				}
+			}
+		}
 		return m, nil
 	case "d":
 		switch m.activeDiff {
@@ -1564,6 +1685,13 @@ func (m Model) updatePathsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.pathCursor < len(m.filteredPath)-1 {
 			m.pathCursor++
 			m.clampPathScroll()
+		}
+		return m, nil
+	case "w":
+		if m.pathCursor >= 0 && m.pathCursor < len(m.filteredPath) {
+			pt := m.filteredPath[m.pathCursor]
+			targetURL := fmt.Sprintf("%s/app/paths/%d", academy.BaseURL, pt.ID)
+			_ = openTarget(targetURL)
 		}
 		return m, nil
 	case "enter":
@@ -1859,7 +1987,27 @@ func openFolder(dir string) error {
 	case "darwin":
 		return exec.Command("open", dir).Start()
 	default:
+		if _, err := exec.LookPath("termux-open"); err == nil {
+			return exec.Command("termux-open", dir).Start()
+		}
 		return exec.Command("xdg-open", dir).Start()
+	}
+}
+
+func openTarget(target string) error {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("cmd", "/c", "start", "", target).Start()
+	case "darwin":
+		return exec.Command("open", target).Start()
+	default:
+		if _, err := exec.LookPath("termux-open-url"); err == nil && (strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://")) {
+			return exec.Command("termux-open-url", target).Start()
+		}
+		if _, err := exec.LookPath("termux-open"); err == nil {
+			return exec.Command("termux-open", target).Start()
+		}
+		return exec.Command("xdg-open", target).Start()
 	}
 }
 
@@ -1871,7 +2019,7 @@ func friendlyStageLabel(stage string) string {
 		return "Desbloqueando (0c)..."
 	case "sections":
 		return "Bajando secciones..."
-	case "images":
+	case "img", "images":
 		return "Procesando imagenes..."
 	case "pdf":
 		return "Generando PDF..."

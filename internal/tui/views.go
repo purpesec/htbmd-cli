@@ -91,6 +91,11 @@ func (m Model) renderHome() string {
 		out = append(out, "  "+m.spin.View()+" "+stHTB.Render(m.cfgLoginStatus))
 		out = append(out, "  "+stDim.Render("Inicia sesion en la ventana del navegador... [Esc] Cancelar"))
 	} else {
+		if m.latestVersion != "" {
+			out = append(out, "")
+			out = append(out, "  "+stCyan.Bold(true).Render("[!] Nueva version v"+m.latestVersion+" disponible")+
+				stDim.Render("  ->  ")+stText.Render("npm i -g htb2md@latest"))
+		}
 		if m.homeNotice != "" {
 			out = append(out, "")
 			out = append(out, "  "+stYellow.Render(m.homeNotice))
@@ -187,7 +192,7 @@ func (m Model) renderBrowser() string {
 	// Area counts for live pill tabs
 	counts := map[string]int{"ALL": 0}
 	for _, mod := range m.allModules {
-		if m.onlyAvail && !academy.IsAvailable(mod) {
+		if m.statusFilter != "" && !m.matchesStatusFilter(mod) {
 			continue
 		}
 		if m.activeDiff != "" && !strings.EqualFold(strings.TrimSpace(mod.Difficulty), m.activeDiff) {
@@ -236,11 +241,23 @@ func (m Model) renderBrowser() string {
 		fmts = append(fmts, "PDF")
 	}
 	flt := ""
-	if m.onlyAvail {
-		flt += " " + stYellow.Render("[FREE/OPEN]")
+	switch m.statusFilter {
+	case "avail":
+		flt += " " + stGreen.Render("[DISPONIBLES]")
+	case "pending":
+		flt += " " + stYellow.Render("[PENDIENTES]")
+	case "in_progress":
+		flt += " " + stCyan.Render("[EN PROGRESO]")
+	case "fav":
+		flt += " " + stPurple.Render("[FAVORITOS]")
+	case "local":
+		flt += " " + stHTB.Render("[LOCALES]")
 	}
 	if m.activeDiff != "" {
 		flt += " " + difficultyStyled(m.activeDiff)
+	}
+	if m.bgSyncing {
+		flt += " " + stDim.Render("["+m.spin.View()+" sync]")
 	}
 	selCount := ""
 	if len(m.selectedIDs) > 0 {
@@ -346,8 +363,8 @@ func (m Model) renderBrowser() string {
 		body = leftPane
 	}
 
-	footer1 := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [Enter] Descargar  [Space/Tab] Multi")
-	footer2 := stDim.Render("[F1-F6] Area  [d] Dificultad  [f] Disponibles  [g] Agrupar  [r] Sync  [Esc] Menu")
+	footer1 := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [Enter] Descargar  [o] Carpeta  [w] Web HTB")
+	footer2 := stDim.Render("[F1-F6] Area  [d] Dificultad  [f] Estado  [Space] Multi  [r] Sync  [Esc] Menu")
 	if m.searchActive {
 		footer1 = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
 	}
@@ -622,7 +639,7 @@ func (m Model) renderPaths() string {
 		strings.Join(lines, "\n"),
 	}, "\n"))
 
-	footer := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [d] Dificultad  [f] Tipo  [Enter] Descargar  [Esc] Menu")
+	footer := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [d] Dificultad  [f] Tipo  [w] Web  [Enter] Descargar  [Esc] Menu")
 	if m.pathSearchActive {
 		footer = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
 	}

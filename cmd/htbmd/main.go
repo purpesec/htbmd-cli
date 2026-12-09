@@ -168,6 +168,7 @@ func run(args []string) int {
 		*batchFileFlag != ""
 
 	if *configFlag || !hasCLIAction {
+		tui.SetAppVersion(version)
 		if err := tui.Run(settings, *configFlag, *publicFlag); err != nil {
 			fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
 			return 1
@@ -643,6 +644,9 @@ func runExportTargets(authClient *http.Client, targets []academy.ModuleRef, preS
 		}()
 	}
 	wg.Wait()
+	if ui.Exported > 0 {
+		_, _ = markdown.RebuildVaultIndex(opts.OutputRoot)
+	}
 	ui.Finish(preSkippedPaid)
 
 	if authFailed.Load() {

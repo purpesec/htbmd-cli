@@ -32,6 +32,7 @@ type ModuleData struct {
 	CubesToUnlock    FlexInt       `json:"cubes_to_unlock"`
 	Progress         FlexInt       `json:"progress"`
 	Category         FlexCategory  `json:"category"`
+	Difficulty       FlexLabel     `json:"difficulty"`
 	Author           *ModuleAuthor `json:"author"`
 	CurrentSectionID int           `json:"current_section_id"`
 	CurrentSection   *SectionRef   `json:"current_section"`
@@ -317,18 +318,29 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		localSections = markdown.FixImageURLs(pagesContent)
 	}
 
-	localMD := markdown.Clean(localSections)
+	fmMeta := markdown.FrontmatterMeta{
+		Title:      title,
+		ModuleID:   module.ID,
+		Area:       res.Area,
+		Difficulty: string(meta.Difficulty),
+		URL:        fmt.Sprintf("%s/app/module/%s", strings.TrimRight(baseURL, "/"), module.ID),
+		Lang:       opts.Lang,
+	}
+
+	localBody := markdown.Clean(localSections)
+	localMD := markdown.PrependFrontmatter(localBody, fmMeta)
 	if err := os.WriteFile(outFile, []byte(localMD), 0644); err != nil {
 		return res, fmt.Errorf("could not write %s: %w", outFile, err)
 	}
 
-	pdfSourceMD := localMD
+	pdfSourceMD := localBody
 	if opts.EmbedImages {
-		embeddedMD := markdown.Clean(embeddedSections)
+		embeddedBody := markdown.Clean(embeddedSections)
+		embeddedMD := markdown.PrependFrontmatter(embeddedBody, fmMeta)
 		if err := os.WriteFile(embeddedFile, []byte(embeddedMD), 0644); err != nil {
 			return res, fmt.Errorf("could not write %s: %w", embeddedFile, err)
 		}
-		pdfSourceMD = embeddedMD
+		pdfSourceMD = embeddedBody
 	}
 
 	if opts.GeneratePDF {

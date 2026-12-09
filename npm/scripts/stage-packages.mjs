@@ -131,13 +131,14 @@ for (const t of TARGETS) {
   }
   copyIfExists(path.join(repoRoot, "LICENSE"), path.join(subDir, "LICENSE"));
 
+  const osList = t.npmOS === "linux" ? ["linux", "android"] : [t.npmOS];
   const subPkg = {
     name: subName,
     version: opts.version,
     description: `Prebuilt ${t.npmOS}/${t.npmCPU} binary for ${pkgName}`,
     license: basePkg.license || "MIT",
     repository: basePkg.repository,
-    os: [t.npmOS],
+    os: osList,
     cpu: [t.npmCPU],
     files: ["bin/", "LICENSE"],
     preferUnplugged: true,

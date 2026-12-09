@@ -10,6 +10,8 @@ const pkg = require("../package.json");
 const SUPPORTED = {
   "linux-x64": { suffix: "linux-x64", bin: "htbmd" },
   "linux-arm64": { suffix: "linux-arm64", bin: "htbmd" },
+  "android-arm64": { suffix: "linux-arm64", bin: "htbmd" },
+  "android-x64": { suffix: "linux-x64", bin: "htbmd" },
   "win32-x64": { suffix: "win32-x64", bin: "htbmd.exe" },
   "win32-arm64": { suffix: "win32-arm64", bin: "htbmd.exe" },
   "darwin-x64": { suffix: "darwin-x64", bin: "htbmd" },
