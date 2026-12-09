@@ -27,13 +27,33 @@ import (
 type screenState int
 
 const (
-	viewLoading screenState = iota
+	viewHome screenState = iota
+	viewLoading
 	viewBrowser
+	viewAreas
 	viewPaths
 	viewStats
 	viewConfig
 	viewDownload
 )
+
+type homeMenuItem struct {
+	key   string
+	title string
+	desc  string
+}
+
+var homeMenuItems = []homeMenuItem{
+	{"1", "Explorar y descargar modulos", "Buscar, filtrar y exportar (.md + .pdf)"},
+	{"2", "Descargar por Path (Certs)", "CJCA, CDSA, CPTS, AI, Web..."},
+	{"3", "Descargar area completa", "Offensive, Defensive, General, LD..."},
+	{"4", "Ver mi progreso (Academy & Labs)", "Dashboard visual Academy + HTB Labs"},
+	{"5", "Iniciar sesion HTB (SSO)", "Login en navegador -> Academy + Labs"},
+	{"6", "Configuracion (.env)", "Cookie manual, idioma, PDF, workers"},
+	{"0", "Salir", "Cerrar htb2md"},
+}
+
+var bulkAreaOrder = []string{"Offensive", "Defensive", "General", "Purple", "LetsDefend", "ALL"}
 
 type browserRow struct {
 	isHeader  bool
@@ -99,13 +119,20 @@ type Model struct {
 	width  int
 	height int
 
-	screen      screenState
-	settings    config.Settings
-	forcePublic bool
-	pdfEngine   string
-	usedAuth    bool
-	statusMsg   string
-	errMsg      string
+	screen        screenState
+	returnScreen  screenState
+	loadingTarget screenState
+	settings      config.Settings
+	forcePublic   bool
+	pdfEngine     string
+	usedAuth      bool
+	statusMsg     string
+	errMsg        string
+
+	// Home & Areas menu state
+	homeCursor int
+	homeNotice string
+	areaCursor int
 
 	// Loading spinner
 	spin spinner.Model
@@ -203,9 +230,14 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 	ci.TextStyle = stBold
 	ci.CharLimit = 8192
 
-	initialScreen := viewLoading
-	if startConfig || (settings.Cookies == "" && !forcePublic) {
+	initialScreen := viewHome
+	homeCur := 0
+	homeNotice := ""
+	if startConfig {
 		initialScreen = viewConfig
+	} else if settings.Cookies == "" && !forcePublic {
+		homeCur = 4 // Highlight [5] Iniciar sesion HTB (SSO)
+		homeNotice = "[*] Primera vez: elige [5] Iniciar sesion HTB (SSO) o [6] Configuracion (.env)"
 	}
 
 	bName, _ := markdown.FindChromiumBrowser()
@@ -213,6 +245,10 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		width:          110,
 		height:         32,
 		screen:         initialScreen,
+		returnScreen:   viewHome,
+		loadingTarget:  viewBrowser,
+		homeCursor:     homeCur,
+		homeNotice:     homeNotice,
 		settings:       settings,
 		forcePublic:    forcePublic,
 		pdfEngine:      markdown.DetectPDFEngine(),
@@ -587,8 +623,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case catalogueLoadedMsg:
 		if msg.err != nil {
 			m.errMsg = msg.err.Error()
-			m.screen = viewConfig
-			m.cfgNotice = "Error loading catalogue: " + msg.err.Error()
+			m.screen = viewHome
+			m.homeNotice = "[!] Error cargando catalogo: " + msg.err.Error()
 			return m, nil
 		}
 		m.allModules = msg.modules
@@ -596,10 +632,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
 		m.errMsg = ""
 		m.statusMsg = ""
+		m.cfgDirtyCookie = false
 		m.rebuildRows()
 		if m.screen == viewLoading {
-			m.screen = viewBrowser
-			m.searchInput.Focus()
+			if m.loadingTarget == viewAreas {
+				m.screen = viewAreas
+			} else {
+				m.screen = viewBrowser
+				m.searchInput.Focus()
+			}
 		}
 		return m, nil
 
@@ -644,11 +685,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cfgLoginCancel = nil
 		}
 		if msg.err != nil {
+			notice := "[!] " + msg.err.Error()
 			if errors.Is(msg.err, context.Canceled) {
-				m.cfgNotice = "[*] Browser login cancelled."
-			} else {
-				m.cfgNotice = "[!] " + msg.err.Error()
+				notice = "[*] Browser login cancelled."
 			}
+			m.cfgNotice = notice
+			m.homeNotice = notice
 			return m, nil
 		}
 		m.settings.Cookies = msg.result.AcademyCookies
@@ -659,12 +701,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if p, err := config.Save(m.settings); err == nil {
 			m.settings.EnvPath = p
 		}
+		var notice string
 		if msg.result.LabsToken != "" {
-			m.cfgNotice = fmt.Sprintf("[+] Unified SSO OK (%s): Academy @%s + HTB Labs @%s saved! Press [Enter] to continue.",
+			notice = fmt.Sprintf("[+] SSO OK (%s): Academy @%s + HTB Labs @%s guardados!",
 				msg.result.BrowserName, msg.result.AcademyUser, msg.result.LabsUser)
 		} else {
-			m.cfgNotice = fmt.Sprintf("[+] Academy OK (@%s) saved! (%s) Press [Enter] to continue.",
+			notice = fmt.Sprintf("[+] Academy OK (@%s) guardado! (%s)",
 				msg.result.AcademyUser, msg.result.LabsNote)
+		}
+		m.cfgNotice = notice
+		m.homeNotice = notice
+		if m.screen == viewHome {
+			m.homeCursor = 0
 		}
 		return m, nil
 
@@ -730,9 +778,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		switch m.screen {
+		case viewHome:
+			return m.updateHomeKey(msg)
+		case viewAreas:
+			return m.updateAreasKey(msg)
 		case viewLoading:
-			if msg.String() == "ctrl+c" || msg.String() == "q" {
+			switch msg.String() {
+			case "ctrl+c":
 				return m, tea.Quit
+			case "esc", "q":
+				m.screen = viewHome
+				return m, nil
 			}
 		case viewBrowser:
 			return m.updateBrowserKey(msg)
@@ -751,6 +807,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	switch m.screen {
+	case viewHome:
+		if m.cfgLoginRunning {
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonWheelUp && m.homeCursor > 0 {
+			m.homeCursor--
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonWheelDown && m.homeCursor < len(homeMenuItems)-1 {
+			m.homeCursor++
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			// Home menu items start at Y=12 (banner 5 + subtitle 2 + status 2 + box border 1 + header 2)
+			rowY := msg.Y - 12
+			if rowY >= 0 && rowY < len(homeMenuItems) {
+				m.homeCursor = rowY
+				return m.executeHomeChoice(rowY)
+			}
+		}
+	case viewAreas:
+		if msg.Button == tea.MouseButtonWheelUp && m.areaCursor > 0 {
+			m.areaCursor--
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonWheelDown && m.areaCursor < len(bulkAreaOrder)-1 {
+			m.areaCursor++
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			rowY := msg.Y - 5
+			if rowY >= 0 && rowY < len(bulkAreaOrder) {
+				m.areaCursor = rowY
+				return m.startAreaBulkExport(bulkAreaOrder[rowY])
+			}
+		}
 	case viewBrowser:
 		if msg.Button == tea.MouseButtonWheelUp {
 			if m.cursor > 0 {
@@ -795,6 +887,201 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.cfgLoginRunning {
+		switch msg.String() {
+		case "ctrl+c":
+			if m.cfgLoginCancel != nil {
+				m.cfgLoginCancel()
+			}
+			return m, tea.Quit
+		case "esc":
+			if m.cfgLoginCancel != nil {
+				m.cfgLoginCancel()
+			}
+			m.cfgLoginStatus = "Cancelando login en navegador..."
+			return m, nil
+		}
+		return m, nil
+	}
+
+	switch msg.String() {
+	case "ctrl+c", "q", "esc":
+		return m, tea.Quit
+	case "up", "k":
+		if m.homeCursor > 0 {
+			m.homeCursor--
+		} else {
+			m.homeCursor = len(homeMenuItems) - 1
+		}
+		return m, nil
+	case "down", "j":
+		m.homeCursor = (m.homeCursor + 1) % len(homeMenuItems)
+		return m, nil
+	case "enter", " ":
+		return m.executeHomeChoice(m.homeCursor)
+	case "1":
+		m.homeCursor = 0
+		return m.executeHomeChoice(0)
+	case "2":
+		m.homeCursor = 1
+		return m.executeHomeChoice(1)
+	case "3":
+		m.homeCursor = 2
+		return m.executeHomeChoice(2)
+	case "4":
+		m.homeCursor = 3
+		return m.executeHomeChoice(3)
+	case "5":
+		m.homeCursor = 4
+		return m.executeHomeChoice(4)
+	case "6":
+		m.homeCursor = 5
+		return m.executeHomeChoice(5)
+	case "0":
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
+	m.homeNotice = ""
+	switch idx {
+	case 0: // [1] Explorar y descargar modulos
+		m.returnScreen = viewHome
+		if len(m.allModules) == 0 || m.cfgDirtyCookie {
+			m.loadingTarget = viewBrowser
+			m.screen = viewLoading
+			return m, m.loadCatalogueCmd()
+		}
+		m.screen = viewBrowser
+		m.searchInput.Focus()
+		return m, nil
+
+	case 1: // [2] Descargar por Path (Certs)
+		if strings.TrimSpace(m.settings.Cookies) == "" {
+			m.homeNotice = "[!] Inicia sesion primero ([5] Login HTB SSO o [6] Config) para ver tus Paths."
+			return m, nil
+		}
+		m.returnScreen = viewHome
+		m.screen = viewPaths
+		m.pathSearch.SetValue("")
+		m.pathSearch.Focus()
+		m.pathCursor = 0
+		m.pathScroll = 0
+		if len(m.allPaths) == 0 || m.cfgDirtyCookie {
+			m.pathsLoading = true
+			return m, m.loadPathsCmd()
+		}
+		m.rebuildPathFilter()
+		return m, nil
+
+	case 2: // [3] Descargar area completa
+		if strings.TrimSpace(m.settings.Cookies) == "" {
+			m.homeNotice = "[!] Inicia sesion primero ([5] Login HTB SSO o [6] Config) para descargar areas."
+			return m, nil
+		}
+		m.returnScreen = viewHome
+		if len(m.allModules) == 0 || m.cfgDirtyCookie {
+			m.loadingTarget = viewAreas
+			m.screen = viewLoading
+			return m, m.loadCatalogueCmd()
+		}
+		m.screen = viewAreas
+		return m, nil
+
+	case 3: // [4] Ver mi progreso (Academy & Labs)
+		if strings.TrimSpace(m.settings.Cookies) == "" && strings.TrimSpace(m.settings.LabsToken) == "" {
+			m.homeNotice = "[!] Inicia sesion primero ([5] Login HTB SSO) para ver tu progreso de Academy y Labs."
+			return m, nil
+		}
+		m.returnScreen = viewHome
+		if strings.TrimSpace(m.settings.Cookies) != "" && strings.TrimSpace(m.settings.LabsToken) != "" {
+			m.statsMode = "all"
+		} else if strings.TrimSpace(m.settings.LabsToken) != "" {
+			m.statsMode = "labs"
+		} else {
+			m.statsMode = "academy"
+		}
+		m.screen = viewStats
+		m.statsLoading = true
+		return m, m.loadStatsCmd(m.statsMode)
+
+	case 4: // [5] Iniciar sesion HTB (SSO)
+		cmd := m.startBrowserLogin()
+		return m, cmd
+
+	case 5: // [6] Configuracion (.env)
+		m.returnScreen = viewHome
+		m.screen = viewConfig
+		m.cfgEditingField = 0
+		m.cfgNotice = ""
+		return m, nil
+
+	case 6: // [0] Salir
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m Model) updateAreasKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc", "q":
+		m.screen = viewHome
+		return m, nil
+	case "up", "k":
+		if m.areaCursor > 0 {
+			m.areaCursor--
+		} else {
+			m.areaCursor = len(bulkAreaOrder) - 1
+		}
+		return m, nil
+	case "down", "j":
+		m.areaCursor = (m.areaCursor + 1) % len(bulkAreaOrder)
+		return m, nil
+	case "enter", " ":
+		return m.startAreaBulkExport(bulkAreaOrder[m.areaCursor])
+	case "1":
+		return m.startAreaBulkExport(bulkAreaOrder[0])
+	case "2":
+		return m.startAreaBulkExport(bulkAreaOrder[1])
+	case "3":
+		return m.startAreaBulkExport(bulkAreaOrder[2])
+	case "4":
+		return m.startAreaBulkExport(bulkAreaOrder[3])
+	case "5":
+		return m.startAreaBulkExport(bulkAreaOrder[4])
+	case "6":
+		return m.startAreaBulkExport(bulkAreaOrder[5])
+	}
+	return m, nil
+}
+
+func (m Model) startAreaBulkExport(area string) (tea.Model, tea.Cmd) {
+	pubClient := academy.NewPublicClient()
+	mods := m.allModules
+	title := "ALL AREAS"
+	if area != "ALL" {
+		mods = academy.FilterByArea(m.allModules, area)
+		title = "AREA: " + strings.ToUpper(area)
+	}
+	var refs []academy.ModuleRef
+	preSkipped := 0
+	for _, mod := range mods {
+		if m.usedAuth && !academy.IsAvailable(mod) {
+			preSkipped++
+			continue
+		}
+		if ref, err := academy.RefFromModule(pubClient, mod); err == nil {
+			refs = append(refs, ref)
+		}
+	}
+	m.returnScreen = viewHome
+	return m, m.startExport(title, refs, preSkipped)
+}
+
 func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
@@ -805,7 +1092,8 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.rebuildRows()
 			return m, nil
 		}
-		return m, tea.Quit
+		m.screen = viewHome
+		return m, nil
 	case "up":
 		if m.cursor > 0 {
 			m.cursor--
@@ -909,19 +1197,22 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.selectedIDs = make(map[string]bool)
 		return m, nil
 	case "ctrl+r":
+		m.loadingTarget = viewBrowser
 		m.screen = viewLoading
 		return m, m.loadCatalogueCmd()
 	case "ctrl+e":
+		m.returnScreen = viewBrowser
 		m.screen = viewConfig
 		m.cfgEditingField = 0
 		m.cfgNotice = ""
-		m.cfgDirtyCookie = false
 		return m, nil
 	case "ctrl+t":
+		m.returnScreen = viewBrowser
 		m.screen = viewStats
 		m.statsLoading = true
 		return m, m.loadStatsCmd(m.statsMode)
 	case "ctrl+b":
+		m.returnScreen = viewBrowser
 		m.screen = viewPaths
 		m.pathSearch.SetValue("")
 		m.pathSearch.Focus()
@@ -1012,8 +1303,12 @@ func (m Model) updatePathsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "esc":
-		m.screen = viewBrowser
-		m.searchInput.Focus()
+		if m.returnScreen == viewBrowser {
+			m.screen = viewBrowser
+			m.searchInput.Focus()
+		} else {
+			m.screen = viewHome
+		}
 		return m, nil
 	case "up":
 		if m.pathCursor > 0 {
@@ -1075,8 +1370,12 @@ func (m Model) updateStatsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "esc", "q":
-		m.screen = viewBrowser
-		m.searchInput.Focus()
+		if m.returnScreen == viewBrowser {
+			m.screen = viewBrowser
+			m.searchInput.Focus()
+		} else {
+			m.screen = viewHome
+		}
 		return m, nil
 	case "1":
 		m.statsMode = "academy"
@@ -1218,13 +1517,17 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if p, err := config.Save(m.settings); err == nil {
 			m.settings.EnvPath = p
 		}
-		if len(m.allModules) == 0 || m.cfgDirtyCookie {
-			m.cfgDirtyCookie = false
-			m.screen = viewLoading
-			return m, m.loadCatalogueCmd()
+		if m.returnScreen == viewBrowser {
+			if len(m.allModules) == 0 || m.cfgDirtyCookie {
+				m.loadingTarget = viewBrowser
+				m.screen = viewLoading
+				return m, m.loadCatalogueCmd()
+			}
+			m.screen = viewBrowser
+			m.searchInput.Focus()
+			return m, nil
 		}
-		m.screen = viewBrowser
-		m.searchInput.Focus()
+		m.screen = viewHome
 		return m, nil
 	case "1":
 		cmd := m.startBrowserLogin()
@@ -1313,8 +1616,12 @@ func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
 			m.rebuildRows()
-			m.screen = viewBrowser
-			m.searchInput.Focus()
+			if m.returnScreen == viewBrowser {
+				m.screen = viewBrowser
+				m.searchInput.Focus()
+			} else {
+				m.screen = viewHome
+			}
 			return m, nil
 		}
 	}

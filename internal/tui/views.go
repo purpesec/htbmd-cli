@@ -12,6 +12,10 @@ import (
 
 func (m Model) View() string {
 	switch m.screen {
+	case viewHome:
+		return m.renderHome()
+	case viewAreas:
+		return m.renderAreas()
 	case viewLoading:
 		return m.renderLoading()
 	case viewBrowser:
@@ -29,16 +33,140 @@ func (m Model) View() string {
 	}
 }
 
+func (m Model) renderHome() string {
+	boxW := min(90, max(64, m.width-4))
+	innerW := boxW - 4
+
+	acadStatus := stRed.Render("[-] Academy")
+	if strings.TrimSpace(m.settings.Cookies) != "" {
+		acadStatus = stHTB.Render("[+] Academy OK")
+	}
+	labsStatus := stDim.Render("[-] HTB Labs")
+	if strings.TrimSpace(m.settings.LabsToken) != "" {
+		labsStatus = stCyan.Render("[+] HTB Labs OK")
+	}
+	langTag := m.settings.Lang
+	if langTag == "" {
+		langTag = "en"
+	}
+	statusLine := fmt.Sprintf("  %s  %s  %s  PDF: %s  %s  Lang: %s  %s  Out: %s",
+		acadStatus, labsStatus,
+		stDim.Render("|"), stText.Render(m.pdfEngine),
+		stDim.Render("|"), stText.Render(langTag),
+		stDim.Render("|"), stDim.Render(Truncate(config.ShortenHome(m.settings.OutputDir), 22)))
+
+	var rows []string
+	rows = append(rows, stHTB.Render("  QUE QUIERES HACER?  ")+stDim.Render("(Flechas / 1-6 / Clic + Enter)"))
+	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
+
+	titleW := 34
+	descW := max(16, innerW-titleW-10)
+	for i, item := range homeMenuItems {
+		titlePad := fmt.Sprintf("%-*s", titleW, Truncate(item.title, titleW))
+		descTxt := Truncate(item.desc, descW)
+		if i == m.homeCursor {
+			plain := fmt.Sprintf(" > [%s] %s %s", item.key, titlePad, descTxt)
+			rows = append(rows, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
+		} else {
+			keyStyled := stHTB.Render("[" + item.key + "]")
+			if item.key == "0" {
+				keyStyled = stDim.Render("[0]")
+			}
+			rows = append(rows, fmt.Sprintf("   %s %s %s", keyStyled, stBold.Render(titlePad), stDim.Render(descTxt)))
+		}
+	}
+
+	menuBox := stBoxHTB.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
+
+	var out []string
+	out = append(out, stHTB.Render(AsciiBanner))
+	out = append(out, stDim.Render("  :: HACK THE BOX ACADEMY & LABS // INTERACTIVE CONSOLE ::"))
+	out = append(out, "")
+	out = append(out, statusLine)
+	out = append(out, "")
+	out = append(out, menuBox)
+
+	if m.cfgLoginRunning {
+		out = append(out, "")
+		out = append(out, "  "+m.spin.View()+" "+stHTB.Render(m.cfgLoginStatus))
+		out = append(out, "  "+stDim.Render("Inicia sesion en la ventana del navegador... [Esc] Cancelar"))
+	} else {
+		if m.homeNotice != "" {
+			out = append(out, "")
+			out = append(out, "  "+stYellow.Render(m.homeNotice))
+		}
+		out = append(out, "")
+		out = append(out, "  "+stHTB.Render("[Up/Down]")+stDim.Render(" Mover   ")+
+			stHTB.Render("[Enter/Clic]")+stDim.Render(" Abrir   ")+
+			stHTB.Render("[1-6]")+stDim.Render(" Acceso rapido   ")+
+			stDim.Render("[0/Esc/q] Salir"))
+	}
+	return strings.Join(out, "\n")
+}
+
+func (m Model) renderAreas() string {
+	boxW := min(80, max(58, m.width-4))
+	innerW := boxW - 4
+
+	header := stHTB.Render("[ HTB ACADEMY // DESCARGAR AREA COMPLETA ]") + "  " +
+		stDim.Render("[Enter/1-6] Iniciar descarga   [Esc] Menu")
+
+	var rows []string
+	rows = append(rows, stDim.Render(fmt.Sprintf("   %-3s %-15s %-12s %-14s %-12s", "#", "AREA", "TOTAL", "DISPONIBLES", "YA LOCALES")))
+	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
+
+	for i, area := range bulkAreaOrder {
+		mods := m.allModules
+		label := "TODAS LAS AREAS"
+		if area != "ALL" {
+			mods = academy.FilterByArea(m.allModules, area)
+			label = area
+		}
+		tot := len(mods)
+		avail, loc := 0, 0
+		for _, mod := range mods {
+			if academy.IsAvailable(mod) {
+				avail++
+			}
+			if m.localMap[mod.Slug].Any() {
+				loc++
+			}
+		}
+		num := fmt.Sprintf("[%d]", i+1)
+		if i == m.areaCursor {
+			plain := fmt.Sprintf(" > %s %-15s %-12s %-14s %-12s",
+				num, label, fmt.Sprintf("%d mods", tot), fmt.Sprintf("%d open/free", avail), fmt.Sprintf("%d local", loc))
+			rows = append(rows, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
+		} else {
+			lblStyled := stHTB.Render(fmt.Sprintf("%-15s", label))
+			if area != "ALL" {
+				lblStyled = areaStyle(area).Bold(true).Render(fmt.Sprintf("%-15s", label))
+			}
+			rows = append(rows, fmt.Sprintf("   %s %s %s %s %s",
+				stHTB.Render(num),
+				lblStyled,
+				stDim.Render(fmt.Sprintf("%-12s", fmt.Sprintf("%d mods", tot))),
+				stGreen.Render(fmt.Sprintf("%-14s", fmt.Sprintf("%d open/free", avail))),
+				stCyan.Render(fmt.Sprintf("%-12s", fmt.Sprintf("%d local", loc)))))
+		}
+	}
+
+	box := stBox.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
+	note := stDim.Render("  [+] Auto-desbloquea modulos gratis (0c) | [-] Omite modulos de pago | [*] Reanuda saltando locales")
+	return strings.Join([]string{header, "", box, "", note}, "\n")
+}
+
 func (m Model) renderLoading() string {
 	var b strings.Builder
 	b.WriteString("\n")
 	b.WriteString(stHTB.Render(AsciiBanner))
 	b.WriteString("\n")
-	b.WriteString(stDim.Render("  :: HTB ACADEMY & LABS CLI // NATIVE GO BINARY ::"))
+	b.WriteString(stDim.Render("  :: HTB ACADEMY & LABS // INTERACTIVE CONSOLE ::"))
 	b.WriteString("\n\n")
-	b.WriteString(fmt.Sprintf("  %s %s\n", m.spin.View(), stText.Render("Syncing HTB Academy catalogue...")))
+	b.WriteString(fmt.Sprintf("  %s %s\n", m.spin.View(), stText.Render("Sincronizando catalogo de HTB Academy...")))
 	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Config:"), stDim.Render(config.ShortenHome(m.settings.EnvPath))))
 	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Output:"), stDim.Render(config.ShortenHome(m.settings.OutputDir))))
+	b.WriteString("\n  " + stDim.Render("[Esc] Volver al menu") + "\n")
 	return b.String()
 }
 
@@ -189,7 +317,7 @@ func (m Model) renderBrowser() string {
 	}
 
 	footer1 := stDim.Render("[Enter/2xClic] Dump  [Tab] Multi  [^A] All  [^B] Paths  [^T] Stats  [^E] Config")
-	footer2 := stDim.Render("[^G] Group  [^F] Free  [^L] Lang  [^P] PDF  [^R] Sync  [Esc] Quit")
+	footer2 := stDim.Render("[^G] Group  [^F] Free  [^L] Lang  [^P] PDF  [^R] Sync  [Esc] Menu")
 	if m.statusMsg != "" {
 		footer2 = stYellow.Render("[*] " + m.statusMsg)
 	}
@@ -460,9 +588,9 @@ func (m Model) renderConfig() string {
 		b.WriteString("  " + stDim.Render("[Enter] Save   [Esc] Cancel") + "\n")
 	} else {
 		b.WriteString("  " + stHTB.Render("[1]") + stText.Render(" Browser Login (SSO)   ") +
-			stHTB.Render("[Enter]") + stText.Render(" Open Console   ") +
-			stHTB.Render("[2-9]") + stText.Render(" Edit   ") +
-			stDim.Render("[Ctrl-C] Quit") + "\n")
+			stHTB.Render("[Enter/Esc]") + stText.Render(" Volver al Menu   ") +
+			stHTB.Render("[2-9]") + stText.Render(" Editar   ") +
+			stDim.Render("[Ctrl-C] Salir") + "\n")
 	}
 	return b.String()
 }
