@@ -143,6 +143,7 @@ type Model struct {
 	scrollOffset int
 	selectedIDs  map[string]bool
 	activeArea   string // "ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"
+	activeDiff   string // "", "Fundamental", "Easy", "Medium", "Hard"
 	grouped      bool
 	onlyAvail    bool
 	searchActive bool
@@ -157,6 +158,7 @@ type Model struct {
 	pathCursor       int
 	pathScroll       int
 	pathFilterType   string // "", "job_role", "skill"
+	pathDiff         string // "", "Easy", "Medium", "Hard"
 	pathSearchActive bool
 	pathSearch       textinput.Model
 
@@ -494,6 +496,9 @@ func (m *Model) rebuildRows() {
 	if m.onlyAvail {
 		mods = academy.FilterAvailable(mods)
 	}
+	if m.activeDiff != "" {
+		mods = academy.FilterByDifficulty(mods, m.activeDiff)
+	}
 	if m.activeArea != "ALL" {
 		mods = academy.FilterByArea(mods, m.activeArea)
 	}
@@ -552,6 +557,9 @@ func (m *Model) rebuildPathFilter() {
 	out := make([]academy.PathSummary, 0, len(m.allPaths))
 	for _, p := range m.allPaths {
 		if m.pathFilterType != "" && p.Type != m.pathFilterType {
+			continue
+		}
+		if m.pathDiff != "" && !strings.EqualFold(strings.TrimSpace(p.Difficulty), m.pathDiff) {
 			continue
 		}
 		if q == "" ||
@@ -1261,6 +1269,22 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cursor = 0
 		m.rebuildRows()
 		return m, nil
+	case "d":
+		switch m.activeDiff {
+		case "":
+			m.activeDiff = "Fundamental"
+		case "Fundamental":
+			m.activeDiff = "Easy"
+		case "Easy":
+			m.activeDiff = "Medium"
+		case "Medium":
+			m.activeDiff = "Hard"
+		default:
+			m.activeDiff = ""
+		}
+		m.cursor = 0
+		m.rebuildRows()
+		return m, nil
 	case "ctrl+l":
 		idx := 0
 		for i, l := range config.SupportedLanguages {
@@ -1493,6 +1517,21 @@ func (m Model) updatePathsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pathFilterType = "skill"
 		default:
 			m.pathFilterType = ""
+		}
+		m.pathCursor = 0
+		m.pathScroll = 0
+		m.rebuildPathFilter()
+		return m, nil
+	case "d":
+		switch m.pathDiff {
+		case "":
+			m.pathDiff = "Easy"
+		case "Easy":
+			m.pathDiff = "Medium"
+		case "Medium":
+			m.pathDiff = "Hard"
+		default:
+			m.pathDiff = ""
 		}
 		m.pathCursor = 0
 		m.pathScroll = 0

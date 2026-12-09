@@ -190,6 +190,9 @@ func (m Model) renderBrowser() string {
 		if m.onlyAvail && !academy.IsAvailable(mod) {
 			continue
 		}
+		if m.activeDiff != "" && !strings.EqualFold(strings.TrimSpace(mod.Difficulty), m.activeDiff) {
+			continue
+		}
 		counts["ALL"]++
 		a := mod.Area
 		if a == "" {
@@ -234,7 +237,10 @@ func (m Model) renderBrowser() string {
 	}
 	flt := ""
 	if m.onlyAvail {
-		flt = " " + stYellow.Render("[FREE/OPEN]")
+		flt += " " + stYellow.Render("[FREE/OPEN]")
+	}
+	if m.activeDiff != "" {
+		flt += " " + difficultyStyled(m.activeDiff)
 	}
 	selCount := ""
 	if len(m.selectedIDs) > 0 {
@@ -341,7 +347,7 @@ func (m Model) renderBrowser() string {
 	}
 
 	footer1 := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [Enter] Descargar  [Space/Tab] Multi")
-	footer2 := stDim.Render("[F1-F6] Area  [g] Agrupar  [f] Disponibles  [r] Sync  [Esc] Menu")
+	footer2 := stDim.Render("[F1-F6] Area  [d] Dificultad  [f] Disponibles  [g] Agrupar  [r] Sync  [Esc] Menu")
 	if m.searchActive {
 		footer1 = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
 	}
@@ -503,7 +509,11 @@ func (m Model) renderPaths() string {
 	case "skill":
 		fltLabel = "SKILL PATHS"
 	}
-	header := m.renderDownloadSubnav(2, "  "+stCyan.Render("[f:"+fltLabel+"]")+" "+
+	diffPill := stDim.Render("[d:ALL]")
+	if m.pathDiff != "" {
+		diffPill = difficultyStyled(m.pathDiff)
+	}
+	header := m.renderDownloadSubnav(2, "  "+stCyan.Render("[f:"+fltLabel+"]")+" "+diffPill+" "+
 		stDim.Render(fmt.Sprintf("(%d paths)", len(m.filteredPath))))
 
 	if m.pathsLoading {
@@ -612,7 +622,7 @@ func (m Model) renderPaths() string {
 		strings.Join(lines, "\n"),
 	}, "\n"))
 
-	footer := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [f] Tipo (JOB/SKL)  [Enter/2xClic] Descargar  [Esc] Menu")
+	footer := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [d] Dificultad  [f] Tipo  [Enter] Descargar  [Esc] Menu")
 	if m.pathSearchActive {
 		footer = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
 	}

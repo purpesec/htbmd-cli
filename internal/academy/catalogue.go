@@ -384,8 +384,23 @@ func FindModules(modules []Module, query string) []Module {
 		if q == "" ||
 			strings.Contains(strings.ToLower(m.Name), q) ||
 			strings.Contains(strings.ToLower(m.Slug), q) ||
+			strings.Contains(strings.ToLower(m.Difficulty), q) ||
 			(m.ID > 0 && strconv.Itoa(m.ID) == q) ||
 			fuzzySubsequence(strings.ToLower(m.Name), q) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func FilterByDifficulty(modules []Module, diff string) []Module {
+	d := strings.ToLower(strings.TrimSpace(diff))
+	if d == "" || d == "all" {
+		return modules
+	}
+	out := make([]Module, 0, len(modules))
+	for _, m := range modules {
+		if strings.EqualFold(strings.TrimSpace(m.Difficulty), d) {
 			out = append(out, m)
 		}
 	}
