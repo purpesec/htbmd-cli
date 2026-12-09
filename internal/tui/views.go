@@ -79,8 +79,8 @@ func (m Model) renderHome() string {
 	menuBox := stBoxHTB.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
 
 	var out []string
-	out = append(out, stHTB.Render(AsciiBanner))
-	out = append(out, stDim.Render("  :: HACK THE BOX ACADEMY & LABS // INTERACTIVE CONSOLE ::"))
+	out = append(out, RenderBanner())
+	out = append(out, RenderSubtitle("Own the notes. Track the grind."))
 	out = append(out, "")
 	out = append(out, statusLine)
 	out = append(out, "")
@@ -172,9 +172,9 @@ func (m Model) renderAreas() string {
 func (m Model) renderLoading() string {
 	var b strings.Builder
 	b.WriteString("\n")
-	b.WriteString(stHTB.Render(AsciiBanner))
+	b.WriteString(RenderBanner())
 	b.WriteString("\n")
-	b.WriteString(stDim.Render("  :: HTB ACADEMY & LABS // INTERACTIVE CONSOLE ::"))
+	b.WriteString(RenderSubtitle("Own the notes. Track the grind."))
 	b.WriteString("\n\n")
 	b.WriteString(fmt.Sprintf("  %s %s\n", m.spin.View(), stText.Render("Sincronizando catalogo de HTB Academy...")))
 	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Config:"), stDim.Render(config.ShortenHome(m.settings.EnvPath))))
@@ -660,8 +660,8 @@ func (m Model) renderConfig() string {
 	}
 
 	var b strings.Builder
-	b.WriteString(stHTB.Render(AsciiBanner) + "\n")
-	b.WriteString(stDim.Render("  :: CONFIGURATION WIZARD & SETTINGS ::") + "\n\n")
+	b.WriteString(RenderBanner() + "\n")
+	b.WriteString(RenderSubtitle("Configuration & Settings") + "\n\n")
 
 	browserHint := stDim.Render("no Chromium browser found")
 	if m.browserName != "" {
@@ -722,104 +722,163 @@ func boolStyled(v bool) string {
 }
 
 func (m Model) renderDownload() string {
-	w := max(64, m.width-4)
+	w := max(72, m.width-4)
+	innerW := w - 4
+
 	pct := 0.0
 	if m.dlTotal > 0 {
 		pct = float64(m.dlDone) * 100.0 / float64(m.dlTotal)
 	}
-	elapsed := FormatDurationMMSS(time.Since(m.dlStartedAt))
+	elapsedDur := time.Since(m.dlStartedAt)
+	if !m.dlRunning && !m.dlFinishedAt.IsZero() {
+		elapsedDur = m.dlFinishedAt.Sub(m.dlStartedAt)
+	}
+	elapsed := FormatDurationMMSS(elapsedDur)
 
-	header := stHTB.Render("[+] HTB EXPORT ENGINE") + "  " +
-		stDim.Render("|") + "  " + stBold.Render(m.dlTitle) + "  " +
-		stDim.Render(fmt.Sprintf("| %d workers | %s", m.dlWorkers, config.ShortenHome(m.settings.OutputDir)))
-
-	var statusBar string
+	// --- Top Progress / Summary Card ---
+	var cardLines []string
 	if m.dlRunning {
-		stages := Truncate(m.sortedActiveStages(), max(16, w-46))
-		statusBar = fmt.Sprintf("  %s %s %2d/%-2d (%3.0f%%) %s %s %s %s",
-			m.spin.View(),
-			stHTB.Render(ProgressBar(pct, 20)),
-			m.dlDone, m.dlTotal, pct,
-			stDim.Render("|"), elapsed,
-			stDim.Render("|"), stCyan.Render(stages))
+		cardLines = append(cardLines, fmt.Sprintf("  %s %s  %s  %s",
+			m.spin.View(), stHTB.Render("DESCARGANDO..."), stDim.Render("·"), stBold.Render(Truncate(m.dlTitle, max(20, innerW-24)))))
+		cardLines = append(cardLines, fmt.Sprintf("  %s  %d/%d (%3.0f%%)   %s %s   %s %d",
+			stHTB.Render(ProgressBar(pct, 24)), m.dlDone, m.dlTotal, pct,
+			stDim.Render("Tiempo:"), elapsed, stDim.Render("Workers:"), m.dlWorkers))
+		active := m.sortedActiveStages()
+		if active == "" {
+			active = "Preparando descarga..."
+		}
+		cardLines = append(cardLines, "  "+stDim.Render("En curso: ")+stCyan.Render(Truncate(active, max(20, innerW-12))))
 	} else {
-		statusBar = fmt.Sprintf("  %s %s %2d/%-2d (100%%) %s elapsed %s",
-			stHTB.Render("[+]"),
-			stHTB.Render(ProgressBar(100, 20)),
-			m.dlDone, m.dlTotal,
-			stDim.Render("|"), elapsed)
+		titleTag := stHTB.Render("[+] DESCARGA COMPLETADA")
+		if m.dlFailed > 0 && m.dlExported == 0 {
+			titleTag = stRed.Render("[!] DESCARGA CON ERRORES")
+		}
+		cardLines = append(cardLines, fmt.Sprintf("  %s  %s  %s",
+			titleTag, stDim.Render("·"), stBold.Render(Truncate(m.dlTitle, max(20, innerW-32)))))
+		cardLines = append(cardLines, fmt.Sprintf("  %s  %d/%d (100%%)   %s %s",
+			stHTB.Render(ProgressBar(100, 24)), m.dlDone, m.dlTotal, stDim.Render("Tiempo total:"), stBold.Render(elapsed)))
+
+		errStyled := stGreen.Render("0")
+		if m.dlFailed > 0 {
+			errStyled = stRed.Render(fmt.Sprintf("%d", m.dlFailed))
+		}
+		unlockTxt := ""
+		if m.dlUnlocked > 0 {
+			unlockTxt = stYellow.Render(fmt.Sprintf(" (%d gratis desbloqueados)", m.dlUnlocked))
+		}
+		cardLines = append(cardLines, fmt.Sprintf("  %s %s%s  %s  %s %s  %s  %s %s  %s  %s %s",
+			stDim.Render("Exportados:"), stHTB.Render(fmt.Sprintf("%d", m.dlExported)), unlockTxt,
+			stDim.Render("·"), stDim.Render("Locales:"), stCyan.Render(fmt.Sprintf("%d", m.dlExisted)),
+			stDim.Render("·"), stDim.Render("Omitidos:"), stYellow.Render(fmt.Sprintf("%d", m.dlPaid+m.dlPreSkipped)),
+			stDim.Render("·"), stDim.Render("Errores:"), errStyled))
+		cardLines = append(cardLines, "  "+stDim.Render("Carpeta: ")+stBold.Render(Truncate(config.ShortenHome(m.dlTargetDir()), max(20, innerW-11))))
 	}
 
+	topCard := stBox.Width(w).Padding(0, 1).Render(strings.Join(cardLines, "\n"))
+	if !m.dlRunning {
+		topCard = stBoxHTB.Width(w).Padding(0, 1).Render(strings.Join(cardLines, "\n"))
+	}
+
+	// --- Clean Non-Wrapping Results Table ---
 	vis := max(6, m.height-14)
 	start := m.dlScroll
 	if start > len(m.dlRows) {
 		start = len(m.dlRows)
 	}
 	end := min(len(m.dlRows), start+vis)
-	titleMax := max(18, w-44)
+
+	// Exact fixed column budget so NO row can ever wrap:
+	// "  "(2) + status(6) + " "(1) + #id(4) + " "(1) + area(5) + " "(1) + title(titleMax) + " "(1) + secc(4) + "  "(2) + files(10) + "  "(2) + time(6) = 45 + titleMax
+	titleMax := max(14, innerW-46)
+	colHdr := fmt.Sprintf("  %-6s %-4s %-5s %-*s %4s  %-10s  %6s",
+		"ESTADO", "ID", "AREA", titleMax, "MODULO", "SECC", "ARCHIVOS", "TIEMPO")
 
 	var rows []string
-	for _, r := range m.dlRows[start:end] {
-		idxTxt := stDim.Render(fmt.Sprintf("[%2d/%-2d]", r.idx, m.dlTotal))
-		idTxt := stDim.Render(fmt.Sprintf("#%3s", r.moduleID))
-		switch r.kind {
-		case "OK":
-			badges := stGreen.Render("[MD]")
-			if r.hasEmb {
-				badges += stCyan.Render("[EMB]")
+	rows = append(rows, stDim.Render(Truncate(colHdr, innerW)))
+	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
+
+	if len(m.dlRows) == 0 && m.dlRunning {
+		rows = append(rows, "")
+		rows = append(rows, "  "+m.spin.View()+" "+stDim.Render("Esperando primer modulo completado..."))
+	} else {
+		for _, r := range m.dlRows[start:end] {
+			idTxt := stDim.Render(fmt.Sprintf("#%3s", r.moduleID))
+			areaTxt := areaStyle(r.area).Render(academy.AreaShortTag(r.area))
+			titlePad := stText.Render(fmt.Sprintf("%-*s", titleMax, Truncate(r.title, titleMax)))
+
+			switch r.kind {
+			case "OK":
+				var fParts []string
+				fParts = append(fParts, "MD")
+				if r.hasEmb {
+					fParts = append(fParts, "EMB")
+				}
+				if r.hasPDF {
+					fParts = append(fParts, "PDF")
+				}
+				filesPad := fmt.Sprintf("%-10s", strings.Join(fParts, " "))
+				filesStyled := stHTB.Render(filesPad)
+				if !r.hasPDF && r.pdfWarn != "" {
+					filesStyled = stYellow.Render(fmt.Sprintf("%-10s", "MD (noPDF)"))
+				}
+				rows = append(rows, fmt.Sprintf("  %s %s %s %s %s  %s  %s",
+					stHTB.Render("[OK  ]"), idTxt, areaTxt, titlePad,
+					stDim.Render(fmt.Sprintf("%4d", r.sections)),
+					filesStyled,
+					stDim.Render(fmt.Sprintf("%5.1fs", r.durSeconds))))
+
+				// For single-module export, show clean human-readable output checklist
+				if m.dlTotal == 1 {
+					rows = append(rows, "")
+					rows = append(rows, "  "+stBold.Render("Archivos guardados:"))
+					rows = append(rows, "    "+stHTB.Render("[x]")+" "+stText.Render(r.title+".md")+" "+stDim.Render("+ images/"))
+					if r.hasEmb {
+						rows = append(rows, "    "+stCyan.Render("[x]")+" "+stText.Render(r.title+"-embedded.md")+" "+stDim.Render("(imagenes incrustadas Base64)"))
+					}
+					if r.hasPDF {
+						rows = append(rows, "    "+stHTB.Render("[x]")+" "+stText.Render(r.title+".pdf")+" "+stDim.Render("(listo para leer/imprimir)"))
+					} else if r.pdfWarn != "" {
+						rows = append(rows, "    "+stYellow.Render("[!]")+" "+stYellow.Render("PDF no generado: "+r.pdfWarn))
+					}
+					if r.unlocked {
+						rows = append(rows, "    "+stGreen.Render("[+]")+" "+stDim.Render("Modulo gratuito (0 Cubes) desbloqueado automaticamente"))
+					}
+				}
+			case "SKIP":
+				rows = append(rows, fmt.Sprintf("  %s %s %s %s %s",
+					stCyan.Render("[SKIP]"), idTxt, areaTxt, titlePad,
+					stDim.Render("ya descargado en local")))
+			case "PAID":
+				rows = append(rows, fmt.Sprintf("  %s %s %s %s %s",
+					stYellow.Render("[PAGO]"), idTxt, areaTxt, titlePad,
+					stDim.Render(fmt.Sprintf("requiere %d Cubes (omitido)", r.cubes))))
+			case "ERR":
+				rows = append(rows, fmt.Sprintf("  %s %s %s",
+					stRed.Render("[ERR ]"), idTxt, stRed.Render(Truncate(r.errMsg, max(20, innerW-16)))))
 			}
-			if r.hasPDF {
-				badges += stHTB.Render("[PDF]")
-			} else if r.pdfWarn != "" {
-				badges += stYellow.Render("[NO-PDF]")
-			}
-			unl := ""
-			if r.unlocked {
-				unl = " " + stYellow.Render("*unlock")
-			}
-			rows = append(rows, fmt.Sprintf("  %s %s %s %s %-*s %s %s %s%s",
-				idxTxt, stHTB.Render("[OK  ]"), idTxt, areaStyle(r.area).Render(academy.AreaShortTag(r.area)),
-				titleMax, Truncate(r.title, titleMax),
-				stDim.Render(fmt.Sprintf("%2ds", r.sections)),
-				badges, stDim.Render(fmt.Sprintf("%.1fs", r.durSeconds)), unl))
-		case "SKIP":
-			rows = append(rows, fmt.Sprintf("  %s %s %s %s %-*s %s",
-				idxTxt, stCyan.Render("[SKIP]"), idTxt, areaStyle(r.area).Render(academy.AreaShortTag(r.area)),
-				titleMax, Truncate(r.title, titleMax), stDim.Render("already local")))
-		case "PAID":
-			rows = append(rows, fmt.Sprintf("  %s %s %s %s %-*s %s",
-				idxTxt, stYellow.Render("[PAID]"), idTxt, areaStyle(r.area).Render(academy.AreaShortTag(r.area)),
-				titleMax, Truncate(r.title, titleMax), stDim.Render(fmt.Sprintf("%d Cubes (skipped)", r.cubes))))
-		case "ERR":
-			rows = append(rows, fmt.Sprintf("  %s %s %s %s",
-				idxTxt, stRed.Render("[ERR ]"), idTxt, stRed.Render(Truncate(r.errMsg, w-24))))
 		}
 	}
-	for len(rows) < vis {
+
+	// Compact height so there isn't a huge empty void for 1-module downloads
+	minRows := min(vis, max(8, len(rows)+1))
+	for len(rows) < minRows {
 		rows = append(rows, "")
 	}
 
-	tableBox := stBox.Width(w).Render(strings.Join(rows, "\n"))
+	tableBox := stBox.Width(w).Padding(0, 1).Render(strings.Join(rows, "\n"))
 
 	var footer string
 	if m.dlRunning {
-		footer = stDim.Render("  Downloading concurrently... [Up/Down] Scroll  [Ctrl-C] Abort")
+		footer = stDim.Render("  Descargando en paralelo...  [Up/Down] Desplazar  [Ctrl-C] Cancelar")
 	} else {
-		summary := fmt.Sprintf("  Exported: %s (%d auto-unlocked) | Local: %s | Paid/Skip: %s | Errors: %s  ->  %s",
-			stHTB.Render(fmt.Sprintf("%d", m.dlExported)),
-			m.dlUnlocked,
-			stCyan.Render(fmt.Sprintf("%d", m.dlExisted)),
-			stYellow.Render(fmt.Sprintf("%d", m.dlPaid+m.dlPreSkipped)),
-			func() string {
-				if m.dlFailed > 0 {
-					return stRed.Render(fmt.Sprintf("%d", m.dlFailed))
-				}
-				return stGreen.Render("0")
-			}(),
-			stBold.Render(config.ShortenHome(m.settings.OutputDir)))
-		footer = stBoxHTB.Width(w).Render(summary) + "\n" +
-			stHTB.Render("  [Enter / Esc]") + stText.Render(" Return to htbmd console")
+		noticeLine := ""
+		if m.dlOpenNotice != "" {
+			noticeLine = "\n  " + stCyan.Render(m.dlOpenNotice)
+		}
+		footer = "  " + stHTB.Render("[Enter / Esc]") + stText.Render(" Volver   ") +
+			stHTB.Render("[o]") + stText.Render(" Abrir carpeta   ") +
+			stDim.Render("[Up/Down] Desplazar") + noticeLine
 	}
 
-	return lipgloss.JoinVertical(lipgloss.Left, header, statusBar, tableBox, footer)
+	return lipgloss.JoinVertical(lipgloss.Left, topCard, tableBox, footer)
 }

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,9 +47,9 @@ type homeMenuItem struct {
 }
 
 var homeMenuItems = []homeMenuItem{
-	{"1", "Descargas (Modulos, Paths y Areas)", "Centro unificado de descargas (.md + .pdf)"},
-	{"2", "Ver mi progreso (Academy & Labs)", "Dashboard visual Academy + HTB Labs"},
-	{"3", "Iniciar sesion HTB (SSO)", "Login en navegador -> Academy + Labs"},
+	{"1", "Iniciar sesion HTB (SSO)", "Login en navegador -> Academy + Labs"},
+	{"2", "Descargas (Modulos, Paths y Areas)", "Modulos, Paths y Areas (.md + .pdf)"},
+	{"3", "Ver mi progreso (Academy & Labs)", "Dashboard visual Academy + HTB Labs"},
 	{"4", "Configuracion (.env)", "Cookie manual, idioma, PDF, workers"},
 	{"0", "Salir", "Cerrar htb2md"},
 }
@@ -75,6 +78,7 @@ type dlLogRow struct {
 	unlocked   bool
 	cubes      int
 	errMsg     string
+	outputDir  string
 	durSeconds float64
 }
 
@@ -186,6 +190,7 @@ type Model struct {
 	dlWorkers      int
 	dlPreSkipped   int
 	dlStartedAt    time.Time
+	dlFinishedAt   time.Time
 	dlDone         int
 	dlExported     int
 	dlUnlocked     int
@@ -197,6 +202,7 @@ type Model struct {
 	dlRunning      bool
 	dlAuthFailed   bool
 	dlScroll       int
+	dlOpenNotice   string
 }
 
 // Run starts the fullscreen interactive Bubble Tea TUI.
@@ -233,13 +239,13 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 	ci.CharLimit = 8192
 
 	initialScreen := viewHome
-	homeCur := 0
+	homeCur := 1 // Default to [2] Descargas when already signed in
 	homeNotice := ""
 	if startConfig {
 		initialScreen = viewConfig
 	} else if settings.Cookies == "" && !forcePublic {
-		homeCur = 2 // Highlight [3] Iniciar sesion HTB (SSO)
-		homeNotice = "[*] Primera vez: elige [3] Iniciar sesion HTB (SSO) o [4] Configuracion (.env)"
+		homeCur = 0 // Highlight [1] Iniciar sesion HTB (SSO) on first run
+		homeNotice = "[*] Primera vez: elige [1] Iniciar sesion HTB (SSO) o [4] Configuracion (.env)"
 	}
 
 	bName, _ := markdown.FindChromiumBrowser()
@@ -391,6 +397,8 @@ func (m *Model) startExport(title string, refs []academy.ModuleRef, preSkippedPa
 	m.dlWorkers = workers
 	m.dlPreSkipped = preSkippedPaid
 	m.dlStartedAt = time.Now()
+	m.dlFinishedAt = time.Time{}
+	m.dlOpenNotice = ""
 	m.dlDone = 0
 	m.dlExported = 0
 	m.dlUnlocked = 0
@@ -471,15 +479,23 @@ func (m *Model) startExport(title string, refs []academy.ModuleRef, preSkippedPa
 						continue
 					}
 					if res.SkippedExists {
+						outDir := ""
+						if res.OutputPath != "" {
+							outDir = filepath.Dir(res.OutputPath)
+						}
 						ch <- dlEventMsg{doneRow: &dlLogRow{
-							kind: "SKIP", idx: idx, moduleID: res.ModuleID, area: res.Area, title: res.Title,
+							kind: "SKIP", idx: idx, moduleID: res.ModuleID, area: res.Area, title: res.Title, outputDir: outDir,
 						}}
 						continue
+					}
+					outDir := ""
+					if res.OutputPath != "" {
+						outDir = filepath.Dir(res.OutputPath)
 					}
 					ch <- dlEventMsg{doneRow: &dlLogRow{
 						kind: "OK", idx: idx, moduleID: res.ModuleID, area: res.Area, title: res.Title,
 						sections: res.SectionCount, hasEmb: res.EmbeddedPath != "", hasPDF: res.PDFPath != "",
-						pdfWarn: res.PDFWarning, unlocked: res.AutoUnlocked, durSeconds: time.Since(start).Seconds(),
+						pdfWarn: res.PDFWarning, unlocked: res.AutoUnlocked, outputDir: outDir, durSeconds: time.Since(start).Seconds(),
 					}}
 				}
 			}()
@@ -725,7 +741,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cfgNotice = notice
 		m.homeNotice = notice
 		if m.screen == viewHome {
-			m.homeCursor = 0
+			m.homeCursor = 1 // Move focus to [2] Descargas after login
 		}
 		return m, nil
 
@@ -780,6 +796,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.finished {
 			m.dlRunning = false
+			m.dlFinishedAt = time.Now()
 			m.dlActiveStages = make(map[string]string)
 			m.localMap = markdown.ScanLocalDownloads(m.settings.OutputDir)
 			return m, nil
@@ -833,8 +850,8 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			// Home menu items start at Y=12 (banner 5 + subtitle 2 + status 2 + box border 1 + header 2)
-			rowY := msg.Y - 12
+			// Home menu items start at Y=13 (banner 6 + subtitle 2 + status 2 + box border 1 + header 2)
+			rowY := msg.Y - 13
 			if rowY >= 0 && rowY < len(homeMenuItems) {
 				m.homeCursor = rowY
 				return m.executeHomeChoice(rowY)
@@ -998,13 +1015,17 @@ func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
 	m.homeNotice = ""
 	switch idx {
-	case 0: // [1] Descargas (Modulos, Paths y Areas)
+	case 0: // [1] Iniciar sesion HTB (SSO)
+		cmd := m.startBrowserLogin()
+		return m, cmd
+
+	case 1: // [2] Descargas (Modulos, Paths y Areas)
 		m.returnScreen = viewHome
 		return m.switchDownloadTab(1)
 
-	case 1: // [2] Ver mi progreso (Academy & Labs)
+	case 2: // [3] Ver mi progreso (Academy & Labs)
 		if strings.TrimSpace(m.settings.Cookies) == "" && strings.TrimSpace(m.settings.LabsToken) == "" {
-			m.homeNotice = "[!] Inicia sesion primero ([3] Login HTB SSO) para ver tu progreso de Academy y Labs."
+			m.homeNotice = "[!] Inicia sesion primero ([1] Login HTB SSO) para ver tu progreso de Academy y Labs."
 			return m, nil
 		}
 		m.returnScreen = viewHome
@@ -1018,10 +1039,6 @@ func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
 		m.screen = viewStats
 		m.statsLoading = true
 		return m, m.loadStatsCmd(m.statsMode)
-
-	case 2: // [3] Iniciar sesion HTB (SSO)
-		cmd := m.startBrowserLogin()
-		return m, cmd
 
 	case 3: // [4] Configuracion (.env)
 		m.returnScreen = viewHome
@@ -1069,8 +1086,8 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 
 	case 2: // Paths
 		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.statusMsg = "Inicia sesion primero (Menu -> [3] Login SSO) para ver Paths."
-			m.homeNotice = "[!] Inicia sesion primero ([3] Login SSO) para ver Paths."
+			m.statusMsg = "Inicia sesion primero (Menu -> [1] Login SSO) para ver Paths."
+			m.homeNotice = "[!] Inicia sesion primero ([1] Login SSO) para ver Paths."
 			return m, nil
 		}
 		m.screen = viewPaths
@@ -1797,6 +1814,16 @@ func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.dlScroll++
 		}
 		return m, nil
+	case "o":
+		if !m.dlRunning {
+			dir := m.dlTargetDir()
+			if err := openFolder(dir); err != nil {
+				m.dlOpenNotice = "[!] No se pudo abrir carpeta: " + err.Error()
+			} else {
+				m.dlOpenNotice = "[+] Carpeta abierta: " + config.ShortenHome(dir)
+			}
+		}
+		return m, nil
 	case "enter", "esc", "q":
 		if !m.dlRunning {
 			if m.dlAuthFailed {
@@ -1818,6 +1845,41 @@ func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) dlTargetDir() string {
+	if len(m.dlRows) == 1 && m.dlRows[0].outputDir != "" {
+		return m.dlRows[0].outputDir
+	}
+	return m.settings.OutputDir
+}
+
+func openFolder(dir string) error {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("explorer.exe", filepath.Clean(dir)).Start()
+	case "darwin":
+		return exec.Command("open", dir).Start()
+	default:
+		return exec.Command("xdg-open", dir).Start()
+	}
+}
+
+func friendlyStageLabel(stage string) string {
+	switch strings.ToLower(strings.TrimSpace(stage)) {
+	case "meta":
+		return "Leyendo info..."
+	case "unlock":
+		return "Desbloqueando (0c)..."
+	case "sections":
+		return "Bajando secciones..."
+	case "images":
+		return "Procesando imagenes..."
+	case "pdf":
+		return "Generando PDF..."
+	default:
+		return stage
+	}
+}
+
 func (m Model) sortedActiveStages() string {
 	ids := make([]string, 0, len(m.dlActiveStages))
 	for id := range m.dlActiveStages {
@@ -1826,7 +1888,7 @@ func (m Model) sortedActiveStages() string {
 	sort.Strings(ids)
 	parts := make([]string, 0, len(ids))
 	for _, id := range ids {
-		parts = append(parts, fmt.Sprintf("#%s:%s", id, m.dlActiveStages[id]))
+		parts = append(parts, fmt.Sprintf("#%s -> %s", id, friendlyStageLabel(m.dlActiveStages[id])))
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, "  |  ")
 }

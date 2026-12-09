@@ -9,11 +9,31 @@ import (
 	"github.com/purpesec/htbmd-cli/internal/academy"
 )
 
-const AsciiBanner = `  _   _ _____ ____    ____  __  __ ____
- | | | |_   _| __ )  |___ \|  \/  |  _ \
- | |_| | | | |  _ \    __) | |\/| | | | |
- |  _  | | | | |_) |  / __/| |  | | |_| |
- |_| |_| |_| |____/  |_____|_|  |_|____/`
+const AsciiBanner = `  ██╗  ██╗████████╗██████╗ ██████╗ ███╗   ███╗██████╗
+  ██║  ██║╚══██╔══╝██╔══██╗╚════██╗████╗ ████║██╔══██╗
+  ███████║   ██║   ██████╔╝ █████╔╝██╔████╔██║██║  ██║
+  ██╔══██║   ██║   ██╔══██╗██╔═══╝ ██║╚██╔╝██║██║  ██║
+  ██║  ██║   ██║   ██████╔╝███████╗██║ ╚═╝ ██║██████╔╝
+  ╚═╝  ╚═╝   ╚═╝   ╚═════╝ ╚══════╝╚═╝     ╚═╝╚═════╝`
+
+// RenderBanner returns the styled two-tone ANSI-Shadow HTB2MD logo.
+func RenderBanner() string {
+	c2 := stCyan.Bold(true)
+	lines := []string{
+		"  " + stHTB.Render("██╗  ██╗████████╗██████╗ ") + c2.Render("██████╗ ") + stHTB.Render("███╗   ███╗██████╗ "),
+		"  " + stHTB.Render("██║  ██║╚══██╔══╝██╔══██╗") + c2.Render("╚════██╗") + stHTB.Render("████╗ ████║██╔══██╗"),
+		"  " + stHTB.Render("███████║   ██║   ██████╔╝") + c2.Render(" █████╔╝") + stHTB.Render("██╔████╔██║██║  ██║"),
+		"  " + stHTB.Render("██╔══██║   ██║   ██╔══██╗") + c2.Render("██╔═══╝ ") + stHTB.Render("██║╚██╔╝██║██║  ██║"),
+		"  " + stHTB.Render("██║  ██║   ██║   ██████╔╝") + c2.Render("███████╗") + stHTB.Render("██║ ╚═╝ ██║██████╔╝"),
+		"  " + stHTB.Render("╚═╝  ╚═╝   ╚═╝   ╚═════╝ ") + c2.Render("╚══════╝") + stHTB.Render("╚═╝     ╚═╝╚═════╝ "),
+	}
+	return strings.Join(lines, "\n")
+}
+
+// RenderSubtitle returns the console tagline with "by purpe" branding.
+func RenderSubtitle(section string) string {
+	return "  " + stText.Render(section) + stDim.Render("  ·  by ") + stPurple.Bold(true).Render("purpe")
+}
 
 var (
 	colHTB    = lipgloss.Color("#9fef00")
