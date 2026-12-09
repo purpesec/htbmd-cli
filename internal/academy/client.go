@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -287,7 +288,7 @@ func unlockModule(client *http.Client, baseURL, moduleID string) error {
 	return fmt.Errorf("could not unlock module %s after CSRF refresh", moduleID)
 }
 
-// FlexInt decodes a JSON integer or quoted integer string.
+// FlexInt decodes a JSON integer, float (rounded), or quoted numeric string.
 type FlexInt int
 
 func (f *FlexInt) UnmarshalJSON(data []byte) error {
@@ -299,16 +300,17 @@ func (f *FlexInt) UnmarshalJSON(data []byte) error {
 	if trimmed[0] == '"' {
 		var s string
 		if err := json.Unmarshal(trimmed, &s); err != nil {
-			return err
+			return nil
 		}
-		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
-			*f = FlexInt(n)
+		s = strings.TrimSuffix(strings.TrimSpace(s), "%")
+		if v, err := strconv.ParseFloat(s, 64); err == nil {
+			*f = FlexInt(math.Round(v))
 		}
 		return nil
 	}
-	var n int
-	if err := json.Unmarshal(trimmed, &n); err == nil {
-		*f = FlexInt(n)
+	var v float64
+	if err := json.Unmarshal(trimmed, &v); err == nil {
+		*f = FlexInt(math.Round(v))
 	}
 	return nil
 }

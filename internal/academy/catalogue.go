@@ -69,10 +69,10 @@ type apiModuleListItem struct {
 	Difficulty             FlexLabel    `json:"difficulty"`
 	State                  string       `json:"state"`
 	IsUnlocked             *bool        `json:"is_unlocked"`
-	CubesToUnlock          int          `json:"cubes_to_unlock"`
-	Progress               int          `json:"progress"`
-	CompletedSectionsCount int          `json:"completed_sections_count"`
-	SectionsCount          int          `json:"sections_count"`
+	CubesToUnlock          FlexInt      `json:"cubes_to_unlock"`
+	Progress               FlexInt      `json:"progress"`
+	CompletedSectionsCount FlexInt      `json:"completed_sections_count"`
+	SectionsCount          FlexInt      `json:"sections_count"`
 }
 
 func isLetsDefendListItem(item apiModuleListItem) bool {
@@ -252,7 +252,7 @@ func FetchAuthenticatedCatalogueWithBase(client *http.Client, baseURL string) ([
 				continue
 			}
 			seen[item.ID] = true
-			cost := item.CubesToUnlock
+			cost := int(item.CubesToUnlock)
 			unlocked := !strings.EqualFold(item.State, "locked")
 			if item.IsUnlocked != nil {
 				unlocked = *item.IsUnlocked
@@ -286,9 +286,9 @@ func FetchAuthenticatedCatalogueWithBase(client *http.Client, baseURL string) ([
 				State:             state,
 				Unlocked:          unlocked,
 				CostCubes:         &cost,
-				Progress:          item.Progress,
-				CompletedSections: item.CompletedSectionsCount,
-				SectionsCount:     item.SectionsCount,
+				Progress:          int(item.Progress),
+				CompletedSections: int(item.CompletedSectionsCount),
+				SectionsCount:     int(item.SectionsCount),
 				IsFavourite:       item.IsFavourite,
 			})
 		}

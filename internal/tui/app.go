@@ -44,12 +44,10 @@ type homeMenuItem struct {
 }
 
 var homeMenuItems = []homeMenuItem{
-	{"1", "Explorar y descargar modulos", "Buscar, filtrar y exportar (.md + .pdf)"},
-	{"2", "Descargar por Path (Certs)", "CJCA, CDSA, CPTS, AI, Web..."},
-	{"3", "Descargar area completa", "Offensive, Defensive, General, LD..."},
-	{"4", "Ver mi progreso (Academy & Labs)", "Dashboard visual Academy + HTB Labs"},
-	{"5", "Iniciar sesion HTB (SSO)", "Login en navegador -> Academy + Labs"},
-	{"6", "Configuracion (.env)", "Cookie manual, idioma, PDF, workers"},
+	{"1", "Descargas (Modulos, Paths y Areas)", "Centro unificado de descargas (.md + .pdf)"},
+	{"2", "Ver mi progreso (Academy & Labs)", "Dashboard visual Academy + HTB Labs"},
+	{"3", "Iniciar sesion HTB (SSO)", "Login en navegador -> Academy + Labs"},
+	{"4", "Configuracion (.env)", "Cookie manual, idioma, PDF, workers"},
 	{"0", "Salir", "Cerrar htb2md"},
 }
 
@@ -147,17 +145,20 @@ type Model struct {
 	activeArea   string // "ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"
 	grouped      bool
 	onlyAvail    bool
+	searchActive bool
 	searchInput  textinput.Model
 	lastClickIdx int
 	lastClickAt  time.Time
 
 	// Paths screen
-	pathsLoading bool
-	allPaths     []academy.PathSummary
-	filteredPath []academy.PathSummary
-	pathCursor   int
-	pathScroll   int
-	pathSearch   textinput.Model
+	pathsLoading     bool
+	allPaths         []academy.PathSummary
+	filteredPath     []academy.PathSummary
+	pathCursor       int
+	pathScroll       int
+	pathFilterType   string // "", "job_role", "skill"
+	pathSearchActive bool
+	pathSearch       textinput.Model
 
 	// Stats screen
 	statsMode    string // "academy", "labs", "all"
@@ -210,18 +211,17 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 	sp.Style = stHTB
 
 	si := textinput.New()
-	si.Prompt = "htbmd > "
+	si.Prompt = "/ "
 	si.PromptStyle = stHTB
 	si.TextStyle = stBold
-	si.Placeholder = "search module name, slug or ID..."
+	si.Placeholder = "buscar modulo por nombre, slug o ID..."
 	si.PlaceholderStyle = stDim
-	si.Focus()
 
 	pi := textinput.New()
-	pi.Prompt = "htbmd(path) > "
+	pi.Prompt = "/ "
 	pi.PromptStyle = stHTB
 	pi.TextStyle = stBold
-	pi.Placeholder = "filter CJCA, CDSA, CPTS, AI..."
+	pi.Placeholder = "filtrar CJCA, CDSA, CPTS, AI..."
 	pi.PlaceholderStyle = stDim
 
 	ci := textinput.New()
@@ -236,8 +236,8 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 	if startConfig {
 		initialScreen = viewConfig
 	} else if settings.Cookies == "" && !forcePublic {
-		homeCur = 4 // Highlight [5] Iniciar sesion HTB (SSO)
-		homeNotice = "[*] Primera vez: elige [5] Iniciar sesion HTB (SSO) o [6] Configuracion (.env)"
+		homeCur = 2 // Highlight [3] Iniciar sesion HTB (SSO)
+		homeNotice = "[*] Primera vez: elige [3] Iniciar sesion HTB (SSO) o [4] Configuracion (.env)"
 	}
 
 	bName, _ := markdown.FindChromiumBrowser()
@@ -551,10 +551,14 @@ func (m *Model) rebuildPathFilter() {
 	q := strings.ToLower(strings.TrimSpace(m.pathSearch.Value()))
 	out := make([]academy.PathSummary, 0, len(m.allPaths))
 	for _, p := range m.allPaths {
+		if m.pathFilterType != "" && p.Type != m.pathFilterType {
+			continue
+		}
 		if q == "" ||
 			strings.Contains(strings.ToLower(p.Title), q) ||
 			strings.Contains(strings.ToLower(p.Slug), q) ||
 			strings.Contains(strings.ToLower(p.CertAcronym), q) ||
+			strings.Contains(strings.ToLower(p.Difficulty), q) ||
 			strconv.Itoa(p.ID) == q {
 			out = append(out, p)
 		}
@@ -639,7 +643,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.screen = viewAreas
 			} else {
 				m.screen = viewBrowser
-				m.searchInput.Focus()
+				m.searchActive = false
+				m.searchInput.Blur()
 			}
 		}
 		return m, nil
@@ -828,6 +833,11 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case viewAreas:
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+			if tab := detectDownloadNavClick(msg.X); tab > 0 {
+				return m.switchDownloadTab(tab)
+			}
+		}
 		if msg.Button == tea.MouseButtonWheelUp && m.areaCursor > 0 {
 			m.areaCursor--
 			return m, nil
@@ -843,7 +853,46 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				return m.startAreaBulkExport(bulkAreaOrder[rowY])
 			}
 		}
+	case viewPaths:
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+			if tab := detectDownloadNavClick(msg.X); tab > 0 {
+				return m.switchDownloadTab(tab)
+			}
+		}
+		if msg.Button == tea.MouseButtonWheelUp && m.pathCursor > 0 {
+			m.pathCursor--
+			m.clampPathScroll()
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonWheelDown && m.pathCursor < len(m.filteredPath)-1 {
+			m.pathCursor++
+			m.clampPathScroll()
+			return m, nil
+		}
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			rowY := msg.Y - 5
+			if rowY >= 0 {
+				idx := m.pathScroll + rowY
+				if idx >= 0 && idx < len(m.filteredPath) {
+					now := time.Now()
+					if idx == m.lastClickIdx && now.Sub(m.lastClickAt) < 450*time.Millisecond {
+						m.pathCursor = idx
+						m.lastClickIdx = -1
+						return m.triggerPathEnter()
+					}
+					m.pathCursor = idx
+					m.lastClickIdx = idx
+					m.lastClickAt = now
+					m.clampPathScroll()
+				}
+			}
+		}
 	case viewBrowser:
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
+			if tab := detectDownloadNavClick(msg.X); tab > 0 {
+				return m.switchDownloadTab(tab)
+			}
+		}
 		if msg.Button == tea.MouseButtonWheelUp {
 			if m.cursor > 0 {
 				m.cursor--
@@ -932,12 +981,6 @@ func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "4":
 		m.homeCursor = 3
 		return m.executeHomeChoice(3)
-	case "5":
-		m.homeCursor = 4
-		return m.executeHomeChoice(4)
-	case "6":
-		m.homeCursor = 5
-		return m.executeHomeChoice(5)
 	case "0":
 		return m, tea.Quit
 	}
@@ -947,52 +990,13 @@ func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
 	m.homeNotice = ""
 	switch idx {
-	case 0: // [1] Explorar y descargar modulos
+	case 0: // [1] Descargas (Modulos, Paths y Areas)
 		m.returnScreen = viewHome
-		if len(m.allModules) == 0 || m.cfgDirtyCookie {
-			m.loadingTarget = viewBrowser
-			m.screen = viewLoading
-			return m, m.loadCatalogueCmd()
-		}
-		m.screen = viewBrowser
-		m.searchInput.Focus()
-		return m, nil
+		return m.switchDownloadTab(1)
 
-	case 1: // [2] Descargar por Path (Certs)
-		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.homeNotice = "[!] Inicia sesion primero ([5] Login HTB SSO o [6] Config) para ver tus Paths."
-			return m, nil
-		}
-		m.returnScreen = viewHome
-		m.screen = viewPaths
-		m.pathSearch.SetValue("")
-		m.pathSearch.Focus()
-		m.pathCursor = 0
-		m.pathScroll = 0
-		if len(m.allPaths) == 0 || m.cfgDirtyCookie {
-			m.pathsLoading = true
-			return m, m.loadPathsCmd()
-		}
-		m.rebuildPathFilter()
-		return m, nil
-
-	case 2: // [3] Descargar area completa
-		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.homeNotice = "[!] Inicia sesion primero ([5] Login HTB SSO o [6] Config) para descargar areas."
-			return m, nil
-		}
-		m.returnScreen = viewHome
-		if len(m.allModules) == 0 || m.cfgDirtyCookie {
-			m.loadingTarget = viewAreas
-			m.screen = viewLoading
-			return m, m.loadCatalogueCmd()
-		}
-		m.screen = viewAreas
-		return m, nil
-
-	case 3: // [4] Ver mi progreso (Academy & Labs)
+	case 1: // [2] Ver mi progreso (Academy & Labs)
 		if strings.TrimSpace(m.settings.Cookies) == "" && strings.TrimSpace(m.settings.LabsToken) == "" {
-			m.homeNotice = "[!] Inicia sesion primero ([5] Login HTB SSO) para ver tu progreso de Academy y Labs."
+			m.homeNotice = "[!] Inicia sesion primero ([3] Login HTB SSO) para ver tu progreso de Academy y Labs."
 			return m, nil
 		}
 		m.returnScreen = viewHome
@@ -1007,19 +1011,78 @@ func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
 		m.statsLoading = true
 		return m, m.loadStatsCmd(m.statsMode)
 
-	case 4: // [5] Iniciar sesion HTB (SSO)
+	case 2: // [3] Iniciar sesion HTB (SSO)
 		cmd := m.startBrowserLogin()
 		return m, cmd
 
-	case 5: // [6] Configuracion (.env)
+	case 3: // [4] Configuracion (.env)
 		m.returnScreen = viewHome
 		m.screen = viewConfig
 		m.cfgEditingField = 0
 		m.cfgNotice = ""
 		return m, nil
 
-	case 6: // [0] Salir
+	case 4: // [0] Salir
 		return m, tea.Quit
+	}
+	return m, nil
+}
+
+// detectDownloadNavClick maps X coordinates on Y=0 ("[ DESCARGAS ]  [1] Modulos  [2] Paths  [3] Areas") to tab 1..3.
+func detectDownloadNavClick(x int) int {
+	switch {
+	case x >= 14 && x <= 28:
+		return 1
+	case x >= 29 && x <= 44:
+		return 2
+	case x >= 45 && x <= 59:
+		return 3
+	default:
+		return 0
+	}
+}
+
+// switchDownloadTab switches cleanly between [1] Modulos, [2] Paths, and [3] Areas.
+func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
+	m.searchActive = false
+	m.searchInput.Blur()
+	m.pathSearchActive = false
+	m.pathSearch.Blur()
+
+	switch tab {
+	case 1: // Modulos
+		if len(m.allModules) == 0 || m.cfgDirtyCookie {
+			m.loadingTarget = viewBrowser
+			m.screen = viewLoading
+			return m, m.loadCatalogueCmd()
+		}
+		m.screen = viewBrowser
+		return m, nil
+
+	case 2: // Paths
+		if strings.TrimSpace(m.settings.Cookies) == "" {
+			m.statusMsg = "Inicia sesion primero (Menu -> [3] Login SSO) para ver Paths."
+			m.homeNotice = "[!] Inicia sesion primero ([3] Login SSO) para ver Paths."
+			return m, nil
+		}
+		m.screen = viewPaths
+		m.pathCursor = 0
+		m.pathScroll = 0
+		if len(m.allPaths) == 0 || m.cfgDirtyCookie {
+			m.pathsLoading = true
+			return m, m.loadPathsCmd()
+		}
+		m.rebuildPathFilter()
+		return m, nil
+
+	case 3: // Areas
+		if len(m.allModules) == 0 || m.cfgDirtyCookie {
+			m.loadingTarget = viewAreas
+			m.screen = viewLoading
+			return m, m.loadCatalogueCmd()
+		}
+		m.screen = viewAreas
+		return m, nil
 	}
 	return m, nil
 }
@@ -1031,6 +1094,12 @@ func (m Model) updateAreasKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc", "q":
 		m.screen = viewHome
 		return m, nil
+	case "1":
+		return m.switchDownloadTab(1)
+	case "2":
+		return m.switchDownloadTab(2)
+	case "3":
+		return m.switchDownloadTab(3)
 	case "up", "k":
 		if m.areaCursor > 0 {
 			m.areaCursor--
@@ -1043,18 +1112,6 @@ func (m Model) updateAreasKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter", " ":
 		return m.startAreaBulkExport(bulkAreaOrder[m.areaCursor])
-	case "1":
-		return m.startAreaBulkExport(bulkAreaOrder[0])
-	case "2":
-		return m.startAreaBulkExport(bulkAreaOrder[1])
-	case "3":
-		return m.startAreaBulkExport(bulkAreaOrder[2])
-	case "4":
-		return m.startAreaBulkExport(bulkAreaOrder[3])
-	case "5":
-		return m.startAreaBulkExport(bulkAreaOrder[4])
-	case "6":
-		return m.startAreaBulkExport(bulkAreaOrder[5])
 	}
 	return m, nil
 }
@@ -1083,24 +1140,75 @@ func (m Model) startAreaBulkExport(area string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.searchActive {
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "esc":
+			if m.searchInput.Value() != "" {
+				m.searchInput.SetValue("")
+				m.cursor = 0
+				m.rebuildRows()
+			}
+			m.searchActive = false
+			m.searchInput.Blur()
+			return m, nil
+		case "enter":
+			m.searchActive = false
+			m.searchInput.Blur()
+			return m, nil
+		case "up":
+			if m.cursor > 0 {
+				m.cursor--
+				m.clampBrowserScroll()
+			}
+			return m, nil
+		case "down":
+			if m.cursor < len(m.rows)-1 {
+				m.cursor++
+				m.clampBrowserScroll()
+			}
+			return m, nil
+		}
+		prev := m.searchInput.Value()
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		if m.searchInput.Value() != prev {
+			m.cursor = 0
+			m.rebuildRows()
+		}
+		return m, cmd
+	}
+
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
-	case "esc":
+	case "esc", "q":
 		if m.searchInput.Value() != "" {
 			m.searchInput.SetValue("")
+			m.cursor = 0
 			m.rebuildRows()
 			return m, nil
 		}
 		m.screen = viewHome
 		return m, nil
-	case "up":
+	case "/":
+		m.searchActive = true
+		m.searchInput.Focus()
+		return m, nil
+	case "1":
+		return m.switchDownloadTab(1)
+	case "2":
+		return m.switchDownloadTab(2)
+	case "3":
+		return m.switchDownloadTab(3)
+	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
 			m.clampBrowserScroll()
 		}
 		return m, nil
-	case "down":
+	case "down", "j":
 		if m.cursor < len(m.rows)-1 {
 			m.cursor++
 			m.clampBrowserScroll()
@@ -1144,11 +1252,11 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cursor = 0
 		m.rebuildRows()
 		return m, nil
-	case "ctrl+g":
+	case "ctrl+g", "g":
 		m.grouped = !m.grouped
 		m.rebuildRows()
 		return m, nil
-	case "ctrl+f":
+	case "ctrl+f", "f":
 		m.onlyAvail = !m.onlyAvail
 		m.cursor = 0
 		m.rebuildRows()
@@ -1172,7 +1280,7 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.settings.EnvPath = p
 		}
 		return m, nil
-	case "tab":
+	case "tab", " ":
 		if m.cursor >= 0 && m.cursor < len(m.rows) && !m.rows[m.cursor].isHeader {
 			key := moduleKey(m.rows[m.cursor].mod)
 			if m.selectedIDs[key] {
@@ -1196,7 +1304,7 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+d":
 		m.selectedIDs = make(map[string]bool)
 		return m, nil
-	case "ctrl+r":
+	case "ctrl+r", "r":
 		m.loadingTarget = viewBrowser
 		m.screen = viewLoading
 		return m, m.loadCatalogueCmd()
@@ -1212,30 +1320,11 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.statsLoading = true
 		return m, m.loadStatsCmd(m.statsMode)
 	case "ctrl+b":
-		m.returnScreen = viewBrowser
-		m.screen = viewPaths
-		m.pathSearch.SetValue("")
-		m.pathSearch.Focus()
-		m.pathCursor = 0
-		m.pathScroll = 0
-		if len(m.allPaths) == 0 {
-			m.pathsLoading = true
-			return m, m.loadPathsCmd()
-		}
-		m.rebuildPathFilter()
-		return m, nil
+		return m.switchDownloadTab(2)
 	case "enter":
 		return m.triggerBrowserEnter()
 	}
-
-	prev := m.searchInput.Value()
-	var cmd tea.Cmd
-	m.searchInput, cmd = m.searchInput.Update(msg)
-	if m.searchInput.Value() != prev {
-		m.cursor = 0
-		m.rebuildRows()
-	}
-	return m, cmd
+	return m, nil
 }
 
 func moduleKey(mod academy.Module) string {
@@ -1298,71 +1387,133 @@ func (m Model) triggerBrowserEnter() (tea.Model, tea.Cmd) {
 	return m, m.startExport(row.mod.Name, []academy.ModuleRef{ref}, 0)
 }
 
+func (m Model) triggerPathEnter() (tea.Model, tea.Cmd) {
+	if m.pathCursor < 0 || m.pathCursor >= len(m.filteredPath) {
+		return m, nil
+	}
+	chosen := m.filteredPath[m.pathCursor]
+	modByID := make(map[int]academy.Module, len(m.allModules))
+	for _, mod := range m.allModules {
+		modByID[mod.ID] = mod
+	}
+	var refs []academy.ModuleRef
+	preSkipped := 0
+	for _, mid := range chosen.ModuleIDs {
+		if mod, ok := modByID[mid]; ok {
+			if m.usedAuth && !academy.IsAvailable(mod) {
+				preSkipped++
+				continue
+			}
+			refs = append(refs, academy.ModuleRef{
+				ID:         strconv.Itoa(mod.ID),
+				RefererURL: fmt.Sprintf("%s/app/module/%d", academy.BaseURL, mod.ID),
+				Area:       mod.Area,
+				Slug:       mod.Slug,
+			})
+		} else {
+			idStr := strconv.Itoa(mid)
+			refs = append(refs, academy.ModuleRef{
+				ID:         idStr,
+				RefererURL: academy.BaseURL + "/app/module/" + idStr,
+			})
+		}
+	}
+	m.returnScreen = viewPaths
+	return m, m.startExport("PATH: "+chosen.Title, refs, preSkipped)
+}
+
 func (m Model) updatePathsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.pathSearchActive {
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "esc":
+			if m.pathSearch.Value() != "" {
+				m.pathSearch.SetValue("")
+				m.pathCursor = 0
+				m.rebuildPathFilter()
+			}
+			m.pathSearchActive = false
+			m.pathSearch.Blur()
+			return m, nil
+		case "enter":
+			m.pathSearchActive = false
+			m.pathSearch.Blur()
+			return m, nil
+		case "up":
+			if m.pathCursor > 0 {
+				m.pathCursor--
+				m.clampPathScroll()
+			}
+			return m, nil
+		case "down":
+			if m.pathCursor < len(m.filteredPath)-1 {
+				m.pathCursor++
+				m.clampPathScroll()
+			}
+			return m, nil
+		}
+		prev := m.pathSearch.Value()
+		var cmd tea.Cmd
+		m.pathSearch, cmd = m.pathSearch.Update(msg)
+		if m.pathSearch.Value() != prev {
+			m.pathCursor = 0
+			m.rebuildPathFilter()
+		}
+		return m, cmd
+	}
+
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
-	case "esc":
-		if m.returnScreen == viewBrowser {
-			m.screen = viewBrowser
-			m.searchInput.Focus()
-		} else {
-			m.screen = viewHome
+	case "esc", "q":
+		if m.pathSearch.Value() != "" {
+			m.pathSearch.SetValue("")
+			m.pathCursor = 0
+			m.rebuildPathFilter()
+			return m, nil
 		}
+		m.screen = viewHome
 		return m, nil
-	case "up":
+	case "/":
+		m.pathSearchActive = true
+		m.pathSearch.Focus()
+		return m, nil
+	case "1":
+		return m.switchDownloadTab(1)
+	case "2":
+		return m.switchDownloadTab(2)
+	case "3":
+		return m.switchDownloadTab(3)
+	case "f":
+		switch m.pathFilterType {
+		case "":
+			m.pathFilterType = "job_role"
+		case "job_role":
+			m.pathFilterType = "skill"
+		default:
+			m.pathFilterType = ""
+		}
+		m.pathCursor = 0
+		m.pathScroll = 0
+		m.rebuildPathFilter()
+		return m, nil
+	case "up", "k":
 		if m.pathCursor > 0 {
 			m.pathCursor--
 			m.clampPathScroll()
 		}
 		return m, nil
-	case "down":
+	case "down", "j":
 		if m.pathCursor < len(m.filteredPath)-1 {
 			m.pathCursor++
 			m.clampPathScroll()
 		}
 		return m, nil
 	case "enter":
-		if m.pathCursor < 0 || m.pathCursor >= len(m.filteredPath) {
-			return m, nil
-		}
-		chosen := m.filteredPath[m.pathCursor]
-		modByID := make(map[int]academy.Module, len(m.allModules))
-		for _, mod := range m.allModules {
-			modByID[mod.ID] = mod
-		}
-		var refs []academy.ModuleRef
-		preSkipped := 0
-		for _, mid := range chosen.ModuleIDs {
-			if mod, ok := modByID[mid]; ok {
-				if m.usedAuth && !academy.IsAvailable(mod) {
-					preSkipped++
-					continue
-				}
-				refs = append(refs, academy.ModuleRef{
-					ID:         strconv.Itoa(mod.ID),
-					RefererURL: fmt.Sprintf("%s/app/module/%d", academy.BaseURL, mod.ID),
-					Area:       mod.Area,
-					Slug:       mod.Slug,
-				})
-			} else {
-				idStr := strconv.Itoa(mid)
-				refs = append(refs, academy.ModuleRef{
-					ID:         idStr,
-					RefererURL: academy.BaseURL + "/app/module/" + idStr,
-				})
-			}
-		}
-		return m, m.startExport("PATH: "+chosen.Title, refs, preSkipped)
+		return m.triggerPathEnter()
 	}
-	prev := m.pathSearch.Value()
-	var cmd tea.Cmd
-	m.pathSearch, cmd = m.pathSearch.Update(msg)
-	if m.pathSearch.Value() != prev {
-		m.pathCursor = 0
-		m.rebuildPathFilter()
-	}
-	return m, cmd
+	return m, nil
 }
 
 func (m Model) updateStatsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

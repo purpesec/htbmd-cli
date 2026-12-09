@@ -56,11 +56,11 @@ func (m Model) renderHome() string {
 		stDim.Render("|"), stDim.Render(Truncate(config.ShortenHome(m.settings.OutputDir), 22)))
 
 	var rows []string
-	rows = append(rows, stHTB.Render("  QUE QUIERES HACER?  ")+stDim.Render("(Flechas / 1-6 / Clic + Enter)"))
+	rows = append(rows, stHTB.Render("  QUE QUIERES HACER?  ")+stDim.Render("(Flechas / 1-4 / Clic + Enter)"))
 	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
 
-	titleW := 34
-	descW := max(16, innerW-titleW-10)
+	titleW := 36
+	descW := max(18, innerW-titleW-10)
 	for i, item := range homeMenuItems {
 		titlePad := fmt.Sprintf("%-*s", titleW, Truncate(item.title, titleW))
 		descTxt := Truncate(item.desc, descW)
@@ -98,21 +98,35 @@ func (m Model) renderHome() string {
 		out = append(out, "")
 		out = append(out, "  "+stHTB.Render("[Up/Down]")+stDim.Render(" Mover   ")+
 			stHTB.Render("[Enter/Clic]")+stDim.Render(" Abrir   ")+
-			stHTB.Render("[1-6]")+stDim.Render(" Acceso rapido   ")+
+			stHTB.Render("[1-4]")+stDim.Render(" Acceso rapido   ")+
 			stDim.Render("[0/Esc/q] Salir"))
 	}
 	return strings.Join(out, "\n")
 }
 
+// renderDownloadSubnav renders the unified [1] Modulos | [2] Paths | [3] Areas top navigation bar.
+func (m Model) renderDownloadSubnav(active int, extra string) string {
+	tab := func(idx int, label string) string {
+		txt := fmt.Sprintf("[%d] %s", idx, label)
+		if idx == active {
+			return stTabOn.Render(txt)
+		}
+		return stTabOff.Render(" " + txt + " ")
+	}
+	return stHTB.Render("[ DESCARGAS ]") + " " +
+		tab(1, "Modulos") + " " +
+		tab(2, "Paths") + " " +
+		tab(3, "Areas") + extra
+}
+
 func (m Model) renderAreas() string {
-	boxW := min(80, max(58, m.width-4))
+	boxW := min(84, max(60, m.width-4))
 	innerW := boxW - 4
 
-	header := stHTB.Render("[ HTB ACADEMY // DESCARGAR AREA COMPLETA ]") + "  " +
-		stDim.Render("[Enter/1-6] Iniciar descarga   [Esc] Menu")
+	header := m.renderDownloadSubnav(3, "  "+stDim.Render("[Enter/Clic] Descargar area  [Esc] Menu"))
 
 	var rows []string
-	rows = append(rows, stDim.Render(fmt.Sprintf("   %-3s %-15s %-12s %-14s %-12s", "#", "AREA", "TOTAL", "DISPONIBLES", "YA LOCALES")))
+	rows = append(rows, stDim.Render(fmt.Sprintf("   %-16s %-12s %-15s %-12s", "AREA", "TOTAL", "DISPONIBLES", "YA LOCALES")))
 	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
 
 	for i, area := range bulkAreaOrder {
@@ -132,28 +146,27 @@ func (m Model) renderAreas() string {
 				loc++
 			}
 		}
-		num := fmt.Sprintf("[%d]", i+1)
 		if i == m.areaCursor {
-			plain := fmt.Sprintf(" > %s %-15s %-12s %-14s %-12s",
-				num, label, fmt.Sprintf("%d mods", tot), fmt.Sprintf("%d open/free", avail), fmt.Sprintf("%d local", loc))
+			plain := fmt.Sprintf(" > %-16s %-12s %-15s %-12s",
+				label, fmt.Sprintf("%d mods", tot), fmt.Sprintf("%d open/free", avail), fmt.Sprintf("%d local", loc))
 			rows = append(rows, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
 		} else {
-			lblStyled := stHTB.Render(fmt.Sprintf("%-15s", label))
+			lblStyled := stHTB.Render(fmt.Sprintf("%-16s", label))
 			if area != "ALL" {
-				lblStyled = areaStyle(area).Bold(true).Render(fmt.Sprintf("%-15s", label))
+				lblStyled = areaStyle(area).Bold(true).Render(fmt.Sprintf("%-16s", label))
 			}
-			rows = append(rows, fmt.Sprintf("   %s %s %s %s %s",
-				stHTB.Render(num),
+			rows = append(rows, fmt.Sprintf("   %s %s %s %s",
 				lblStyled,
 				stDim.Render(fmt.Sprintf("%-12s", fmt.Sprintf("%d mods", tot))),
-				stGreen.Render(fmt.Sprintf("%-14s", fmt.Sprintf("%d open/free", avail))),
+				stGreen.Render(fmt.Sprintf("%-15s", fmt.Sprintf("%d open/free", avail))),
 				stCyan.Render(fmt.Sprintf("%-12s", fmt.Sprintf("%d local", loc)))))
 		}
 	}
 
 	box := stBox.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
 	note := stDim.Render("  [+] Auto-desbloquea modulos gratis (0c) | [-] Omite modulos de pago | [*] Reanuda saltando locales")
-	return strings.Join([]string{header, "", box, "", note}, "\n")
+	footer := stDim.Render("  [1/2/3] Cambiar seccion  [Up/Down] Mover  [Enter/Clic] Descargar  [Esc] Menu")
+	return strings.Join([]string{header, "", box, "", note, footer}, "\n")
 }
 
 func (m Model) renderLoading() string {
@@ -228,28 +241,29 @@ func (m Model) renderBrowser() string {
 		selCount = " " + stHTB.Render(fmt.Sprintf("[SEL:%d]", len(m.selectedIDs)))
 	}
 
-	topHeader := stHTB.Render("[ HTB ACADEMY & LABS // CLI CONSOLE ]") + "  " +
-		stDim.Render(fmt.Sprintf("%s | %s", langTag, strings.Join(fmts, "+"))) + flt + selCount
+	topHeader := m.renderDownloadSubnav(1, "  "+
+		stDim.Render(fmt.Sprintf("%s | %s", langTag, strings.Join(fmts, "+")))+flt+selCount)
 	tabsLine := strings.Join(tabParts, " ")
 
-	showSide := m.width >= 96
+	showSide := m.width >= 100
 	rightW := 0
 	if showSide {
-		rightW = min(40, max(34, m.width*36/100))
+		rightW = min(38, max(32, m.width*33/100))
 	}
 	leftW := m.width - rightW - 4
 	if showSide {
 		leftW -= 2
 	}
-	if leftW < 40 {
-		leftW = 40
+	if leftW < 46 {
+		leftW = 46
 	}
 
-	// Render scrollable module rows
+	// Render scrollable module rows with area + difficulty + status badges
 	vh := m.listViewportHeight()
 	var listLines []string
 	end := min(len(m.rows), m.scrollOffset+vh)
-	nameMax := max(18, leftW-28)
+	// Fixed widths: ptr(1)+mark(1)+sp(1)+#id(4)+sp(1)+area(5)+sp(1)+diff(6)+sp(1)+sp(1)+badge(13) = 35
+	nameMax := max(16, leftW-36)
 
 	for i := m.scrollOffset; i < end; i++ {
 		r := m.rows[i]
@@ -282,15 +296,16 @@ func (m Model) renderBrowser() string {
 			shortName := Truncate(mod.Name, nameMax)
 			paddedName := fmt.Sprintf("%-*s", nameMax, shortName)
 			if isCur {
-				plain := fmt.Sprintf("%s%s #%s %s %s %s",
-					ptr, mark, idStr, academy.AreaShortTag(mod.Area), paddedName, badgePlain(mod, m.localMap[mod.Slug].Any()))
+				plain := fmt.Sprintf("%s%s #%s %s %s %s %s",
+					ptr, mark, idStr, academy.AreaShortTag(mod.Area), difficultyPlain(mod.Difficulty), paddedName, badgePlain(mod, m.localMap[mod.Slug].Any()))
 				line = stRowSel.Width(leftW).Render(Truncate(plain, leftW))
 			} else {
-				line = fmt.Sprintf("%s%s %s %s %s %s",
+				line = fmt.Sprintf("%s%s %s %s %s %s %s",
 					stDim.Render(ptr),
 					stHTB.Render(mark),
 					stDim.Render("#"+idStr),
 					areaStyle(mod.Area).Render(academy.AreaShortTag(mod.Area)),
+					difficultyStyled(mod.Difficulty),
 					stText.Render(paddedName),
 					badge)
 			}
@@ -301,8 +316,17 @@ func (m Model) renderBrowser() string {
 		listLines = append(listLines, "")
 	}
 
+	searchLine := m.searchInput.View()
+	if !m.searchActive {
+		if q := strings.TrimSpace(m.searchInput.Value()); q != "" {
+			searchLine = stHTB.Render("[/]") + " " + stBold.Render(q) + "  " + stDim.Render("(Esc: limpiar · /: editar)")
+		} else {
+			searchLine = stDim.Render("[/] Pulsa '/' para buscar por nombre, slug o ID...")
+		}
+	}
+
 	leftContent := strings.Join([]string{
-		m.searchInput.View(),
+		searchLine,
 		stDim.Render(strings.Repeat("-", max(10, leftW))),
 		strings.Join(listLines, "\n"),
 	}, "\n")
@@ -316,8 +340,11 @@ func (m Model) renderBrowser() string {
 		body = leftPane
 	}
 
-	footer1 := stDim.Render("[Enter/2xClic] Dump  [Tab] Multi  [^A] All  [^B] Paths  [^T] Stats  [^E] Config")
-	footer2 := stDim.Render("[^G] Group  [^F] Free  [^L] Lang  [^P] PDF  [^R] Sync  [Esc] Menu")
+	footer1 := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [Enter] Descargar  [Space/Tab] Multi")
+	footer2 := stDim.Render("[F1-F6] Area  [g] Agrupar  [f] Disponibles  [r] Sync  [Esc] Menu")
+	if m.searchActive {
+		footer1 = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
+	}
 	if m.statusMsg != "" {
 		footer2 = stYellow.Render("[*] " + m.statusMsg)
 	}
@@ -465,49 +492,131 @@ func (m Model) renderTargetInfo(w int) string {
 }
 
 func (m Model) renderPaths() string {
-	w := max(60, m.width-4)
+	w := max(72, m.width-4)
+	innerW := w - 2
 	vh := max(6, m.height-9)
-	header := stHTB.Render("[ HTB ACADEMY // PATHS BULK DUMP ]") + "  " +
-		stDim.Render("[Enter] Dump all available modules in Path  [Esc] Back")
+
+	fltLabel := "ALL"
+	switch m.pathFilterType {
+	case "job_role":
+		fltLabel = "JOB ROLES"
+	case "skill":
+		fltLabel = "SKILL PATHS"
+	}
+	header := m.renderDownloadSubnav(2, "  "+stCyan.Render("[f:"+fltLabel+"]")+" "+
+		stDim.Render(fmt.Sprintf("(%d paths)", len(m.filteredPath))))
 
 	if m.pathsLoading {
-		return header + "\n\n  " + m.spin.View() + " Loading HTB Academy Paths..."
+		return header + "\n\n  " + m.spin.View() + " Cargando Paths de HTB Academy..."
+	}
+
+	searchLine := m.pathSearch.View()
+	if !m.pathSearchActive {
+		if q := strings.TrimSpace(m.pathSearch.Value()); q != "" {
+			searchLine = stHTB.Render("[/]") + " " + stBold.Render(q) + "  " + stDim.Render("(Esc: limpiar · /: editar)")
+		} else {
+			searchLine = stDim.Render("[/] Pulsa '/' para buscar por nombre, cert (CJCA, CDSA, CPTS) o dificultad...")
+		}
+	}
+
+	// Budget exact column widths so "(20 mods)" NEVER clips on the right edge:
+	// ptr(1)+star(1)+sp(1)+type(3)+sp(1)+cert(6)+sp(1)+diff(6)+sp(1)+title(titleMax)+sp(1)+bar(10)+sp(1)+pct(6)+sp(1)+mods(7) = 47 + titleMax
+	showBar := innerW >= 82
+	fixedW := 37
+	if showBar {
+		fixedW = 48
+	}
+	titleMax := max(18, innerW-fixedW)
+
+	colHdr := fmt.Sprintf("   %-3s %-6s %-6s %-*s", "TYP", "CERT", "LEVEL", titleMax, "PATH")
+	if showBar {
+		colHdr += fmt.Sprintf(" %-10s %6s %7s", "PROGRESS", "DONE", "MODULES")
+	} else {
+		colHdr += fmt.Sprintf(" %6s %7s", "DONE", "MODULES")
 	}
 
 	var lines []string
 	end := min(len(m.filteredPath), m.pathScroll+vh)
-	titleMax := max(20, w-36)
 	for i := m.pathScroll; i < end; i++ {
 		pt := m.filteredPath[i]
-		mark := " "
+		star := " "
 		if pt.Enrolled {
-			mark = "*"
-		}
-		cert := "----"
-		if pt.CertAcronym != "" {
-			cert = pt.CertAcronym
+			star = "*"
 		}
 		ptype := "SKL"
 		if pt.Type == "job_role" {
 			ptype = "JOB"
 		}
-		rowTxt := fmt.Sprintf(" %s #%3d %s [%-4s] %-*s %5.1f%% (%2d mods)",
-			mark, pt.ID, ptype, cert, titleMax, Truncate(pt.Title, titleMax), pt.Progress, pt.ModulesCount)
+		certPlain := "      "
+		if pt.CertAcronym != "" {
+			certPlain = fmt.Sprintf("[%-4s]", Truncate(pt.CertAcronym, 4))
+		}
+		diffPlain := difficultyPlain(pt.Difficulty)
+		titlePad := fmt.Sprintf("%-*s", titleMax, Truncate(pt.Title, titleMax))
+		pctTxt := fmt.Sprintf("%5.1f%%", pt.Progress)
+		modsTxt := fmt.Sprintf("%2d mods", pt.ModulesCount)
+		barTxt := ProgressBar(pt.Progress, 8)
+
 		if i == m.pathCursor {
-			lines = append(lines, stRowSel.Width(w-2).Render(">"+Truncate(rowTxt, w-3)))
+			var plain string
+			if showBar {
+				plain = fmt.Sprintf(">%s %s %s %s %s %s %s %s",
+					star, ptype, certPlain, diffPlain, titlePad, barTxt, pctTxt, modsTxt)
+			} else {
+				plain = fmt.Sprintf(">%s %s %s %s %s %s %s",
+					star, ptype, certPlain, diffPlain, titlePad, pctTxt, modsTxt)
+			}
+			lines = append(lines, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
 		} else {
-			lines = append(lines, " "+stText.Render(Truncate(rowTxt, w-3)))
+			starStyled := stDim.Render(star)
+			if pt.Enrolled {
+				starStyled = stHTB.Render("*")
+			}
+			typeStyled := stPurple.Render("SKL")
+			if pt.Type == "job_role" {
+				typeStyled = stCyan.Bold(true).Render("JOB")
+			}
+			certStyled := stDim.Render(certPlain)
+			if pt.CertAcronym != "" {
+				certStyled = stHTB.Render(certPlain)
+			}
+			barStyled := stDim.Render(barTxt)
+			pctStyled := stDim.Render(pctTxt)
+			if pt.Progress >= 100 {
+				barStyled = stGreen.Render(barTxt)
+				pctStyled = stGreen.Bold(true).Render(pctTxt)
+			} else if pt.Progress > 0 {
+				barStyled = stHTB.Render(barTxt)
+				pctStyled = stHTB.Render(pctTxt)
+			}
+
+			if showBar {
+				lines = append(lines, fmt.Sprintf(" %s %s %s %s %s %s %s %s",
+					starStyled, typeStyled, certStyled, difficultyStyled(pt.Difficulty),
+					stText.Render(titlePad), barStyled, pctStyled, stDim.Render(modsTxt)))
+			} else {
+				lines = append(lines, fmt.Sprintf(" %s %s %s %s %s %s %s",
+					starStyled, typeStyled, certStyled, difficultyStyled(pt.Difficulty),
+					stText.Render(titlePad), pctStyled, stDim.Render(modsTxt)))
+			}
 		}
 	}
 	for len(lines) < vh {
 		lines = append(lines, "")
 	}
+
 	box := stBox.Width(w).Render(strings.Join([]string{
-		m.pathSearch.View(),
-		stDim.Render(strings.Repeat("-", w-2)),
+		searchLine,
+		stDim.Render(strings.Repeat("-", innerW)),
+		stDim.Render(Truncate(colHdr, innerW)),
 		strings.Join(lines, "\n"),
 	}, "\n"))
-	return lipgloss.JoinVertical(lipgloss.Left, header, box, stDim.Render("(* = enrolled path · Auto-unlocks free modules, skips paid Cubes)"))
+
+	footer := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [f] Tipo (JOB/SKL)  [Enter/2xClic] Descargar  [Esc] Menu")
+	if m.pathSearchActive {
+		footer = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, header, box, footer)
 }
 
 func (m Model) renderStats() string {

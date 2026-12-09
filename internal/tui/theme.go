@@ -60,6 +60,43 @@ func areaStyle(area string) lipgloss.Style {
 	}
 }
 
+// difficultyPlain returns a fixed 6-char ASCII difficulty badge (e.g. [EASY], [MED ], [HARD]).
+func difficultyPlain(diff string) string {
+	switch strings.ToLower(strings.TrimSpace(diff)) {
+	case "fundamental", "fundamentals":
+		return "[FUND]"
+	case "easy":
+		return "[EASY]"
+	case "medium":
+		return "[MED ]"
+	case "hard":
+		return "[HARD]"
+	case "insane":
+		return "[INSN]"
+	default:
+		return "      "
+	}
+}
+
+// difficultyStyled returns a colorized fixed 6-char difficulty badge.
+func difficultyStyled(diff string) string {
+	tag := difficultyPlain(diff)
+	switch tag {
+	case "[FUND]":
+		return stCyan.Render(tag)
+	case "[EASY]":
+		return stGreen.Render(tag)
+	case "[MED ]":
+		return stYellow.Render(tag)
+	case "[HARD]":
+		return stRed.Render(tag)
+	case "[INSN]":
+		return stPurple.Bold(true).Render(tag)
+	default:
+		return stDim.Render(tag)
+	}
+}
+
 // ProgressBar renders an ASCII progress bar like [####------].
 func ProgressBar(pct float64, width int) string {
 	if width < 4 {

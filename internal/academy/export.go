@@ -29,8 +29,8 @@ type ModuleData struct {
 	Slug             string        `json:"slug"`
 	State            string        `json:"state"`
 	IsUnlocked       *bool         `json:"is_unlocked"`
-	CubesToUnlock    int           `json:"cubes_to_unlock"`
-	Progress         int           `json:"progress"`
+	CubesToUnlock    FlexInt       `json:"cubes_to_unlock"`
+	Progress         FlexInt       `json:"progress"`
 	Category         FlexCategory  `json:"category"`
 	Author           *ModuleAuthor `json:"author"`
 	CurrentSectionID int           `json:"current_section_id"`
@@ -214,7 +214,7 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 
 	if isModuleLocked(meta) {
 		if meta.CubesToUnlock > 0 {
-			return res, &ErrModuleLockedPaid{ModuleID: module.ID, ModuleName: meta.Name, Cubes: meta.CubesToUnlock}
+			return res, &ErrModuleLockedPaid{ModuleID: module.ID, ModuleName: meta.Name, Cubes: int(meta.CubesToUnlock)}
 		}
 		if !opts.AutoUnlock {
 			return res, fmt.Errorf("module %q (ID %s) is locked (Free / 0 Cubes); unlock it or enable -auto_unlock", meta.Name, module.ID)
