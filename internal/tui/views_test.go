@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/labs"
 )
 
 func TestRenderDownloadSingleModuleReadableNoWrap(t *testing.T) {
@@ -56,5 +57,36 @@ func TestRenderDownloadSingleModuleReadableNoWrap(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("renderDownload missing %q\nOutput:\n%s", want, out)
 		}
+	}
+}
+
+func TestRenderOfficialHTBWriteupsInLabsAndTab(t *testing.T) {
+	m := newModel(config.Defaults(), false, true)
+	m.width = 120
+	m.height = 35
+	m.labsMachines = []labs.Machine{
+		{ID: 394, Name: "Meow", OS: "Linux", Difficulty: "Very Easy", IsStartingPoint: true, Tier: "Tier 0", TierNum: 0, Retired: true},
+		{ID: 1024, Name: "Spindle", OS: "Linux", Difficulty: "Easy", Retired: false},
+	}
+	m.rebuildLabsMachines()
+	m.rebuildWriteupsList()
+
+	m.screen = viewLabsMachines
+	machinesOut := m.renderLabsMachines()
+	for _, want := range []string{"[HTB]", "HTB Oficial (PDF/Web)", "app.hackthebox.com/machines/Meow"} {
+		if !strings.Contains(machinesOut, want) {
+			t.Fatalf("renderLabsMachines missing %q\nOutput:\n%s", want, machinesOut)
+		}
+	}
+
+	m.screen = viewLabsWriteups
+	wuOut := m.renderLabsWriteups()
+	for _, want := range []string{"1 writeups", "[HTB]", "Meow"} {
+		if !strings.Contains(wuOut, want) {
+			t.Fatalf("renderLabsWriteups missing %q\nOutput:\n%s", want, wuOut)
+		}
+	}
+	if strings.Contains(wuOut, "Spindle") {
+		t.Fatalf("active machine Spindle should not appear in official writeups tab\nOutput:\n%s", wuOut)
 	}
 }

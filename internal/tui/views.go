@@ -22,6 +22,12 @@ func (m Model) View() string {
 		return m.renderBrowser()
 	case viewPaths:
 		return m.renderPaths()
+	case viewLabsMachines:
+		return m.renderLabsMachines()
+	case viewLabsAutomation:
+		return m.renderLabsAutomation()
+	case viewLabsWriteups:
+		return m.renderLabsWriteups()
 	case viewStats:
 		return m.renderStats()
 	case viewConfig:
@@ -56,7 +62,7 @@ func (m Model) renderHome() string {
 		stDim.Render("|"), stDim.Render(Truncate(config.ShortenHome(m.settings.OutputDir), 22)))
 
 	var rows []string
-	rows = append(rows, stHTB.Render("  QUE QUIERES HACER?  ")+stDim.Render("(Flechas / 1-4 / Clic + Enter)"))
+	rows = append(rows, stHTB.Render("  PICK YOUR MODE  ")+stDim.Render("(Flechas / 1-4 / Clic + Enter)"))
 	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
 
 	titleW := 36
@@ -109,7 +115,7 @@ func (m Model) renderHome() string {
 	return strings.Join(out, "\n")
 }
 
-// renderDownloadSubnav renders the unified [1] Modulos | [2] Paths | [3] Areas top navigation bar.
+// renderDownloadSubnav renders the unified [ HTB ACADEMY ] [1] Modulos | [2] Paths | [3] Areas | [4] Progreso bar.
 func (m Model) renderDownloadSubnav(active int, extra string) string {
 	tab := func(idx int, label string) string {
 		txt := fmt.Sprintf("[%d] %s", idx, label)
@@ -118,10 +124,11 @@ func (m Model) renderDownloadSubnav(active int, extra string) string {
 		}
 		return stTabOff.Render(" " + txt + " ")
 	}
-	return stHTB.Render("[ DESCARGAS ]") + " " +
+	return stHTB.Render("[ HTB ACADEMY ]") + " " +
 		tab(1, "Modulos") + " " +
 		tab(2, "Paths") + " " +
-		tab(3, "Areas") + extra
+		tab(3, "Areas") + " " +
+		tab(4, "Progreso") + extra
 }
 
 func (m Model) renderAreas() string {
@@ -170,7 +177,7 @@ func (m Model) renderAreas() string {
 
 	box := stBox.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
 	note := stDim.Render("  [+] Auto-desbloquea modulos gratis (0c) | [-] Omite modulos de pago | [*] Reanuda saltando locales")
-	footer := stDim.Render("  [1/2/3] Cambiar seccion  [Up/Down] Mover  [Enter/Clic] Descargar  [Esc] Menu")
+	footer := stDim.Render("  [1/2/3/4] Modulos/Paths/Areas/Progreso  [Up/Down] Mover  [Enter/Clic] Descargar  [Esc] Menu")
 	return strings.Join([]string{header, "", box, "", note, footer}, "\n")
 }
 
@@ -363,7 +370,7 @@ func (m Model) renderBrowser() string {
 		body = leftPane
 	}
 
-	footer1 := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [Enter] Descargar  [o] Carpeta  [w] Web HTB")
+	footer1 := stDim.Render("[1/2/3/4] Modulos/Paths/Areas/Progreso  [/] Buscar  [Enter] Descargar  [o] Carpeta  [w] Web")
 	footer2 := stDim.Render("[F1-F6] Area  [d] Dificultad  [f] Estado  [Space] Multi  [r] Sync  [Esc] Menu")
 	if m.searchActive {
 		footer1 = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
@@ -639,7 +646,7 @@ func (m Model) renderPaths() string {
 		strings.Join(lines, "\n"),
 	}, "\n"))
 
-	footer := stDim.Render("[1/2/3] Modulos/Paths/Areas  [/] Buscar  [d] Dificultad  [f] Tipo  [w] Web  [Enter] Descargar  [Esc] Menu")
+	footer := stDim.Render("[1/2/3/4] Modulos/Paths/Areas/Progreso  [/] Buscar  [d] Dificultad  [f] Tipo  [w] Web  [Esc] Menu")
 	if m.pathSearchActive {
 		footer = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
 	}
@@ -647,24 +654,19 @@ func (m Model) renderPaths() string {
 }
 
 func (m Model) renderStats() string {
-	tab := func(k, label, id string) string {
-		txt := fmt.Sprintf("[%s] %s", k, label)
-		if m.statsMode == id {
-			return stTabOn.Render(txt)
-		}
-		return stTabOff.Render(txt)
+	var header, footer string
+	if m.statsContext == "labs" {
+		header = m.renderLabsSubnav(3, "  "+stDim.Render("Telemetria HTB Labs v4"))
+		footer = stDim.Render("[1/2/3] Maquinas/Writeups/Progreso  [Up/Down/PgUp/PgDn] Desplazar  [r] Refrescar  [Esc] Menu")
+	} else {
+		header = m.renderDownloadSubnav(4, "  "+stDim.Render("Telemetria HTB Academy"))
+		footer = stDim.Render("[1/2/3/4] Modulos/Paths/Areas/Progreso  [Up/Down/PgUp/PgDn] Desplazar  [r] Refrescar  [Esc] Menu")
 	}
-	header := stHTB.Render("[ HTB TELEMETRY & PROGRESS ]") + "  " +
-		tab("1", "Academy", "academy") + " " +
-		tab("2", "Labs", "labs") + " " +
-		tab("3", "Combined", "all")
-
-	footer := stDim.Render("[1/2/3] Switch Tab  [Up/Down/PgUp/PgDn] Scroll  [r] Refresh  [c] Config  [Esc] Back")
 	if m.statsLoading {
-		return header + "\n\n  " + m.spin.View() + " Fetching live telemetry...\n\n" + footer
+		return header + "\n\n  " + m.spin.View() + " Cargando progreso en vivo...\n\n" + footer
 	}
 	if !m.statsReady {
-		return header + "\n\n  " + stDim.Render("No telemetry loaded.") + "\n\n" + footer
+		return header + "\n\n  " + stDim.Render("Sin telemetria cargada.") + "\n\n" + footer
 	}
 	box := stBox.Width(max(44, m.width-2)).Render(m.statsView.View())
 	return lipgloss.JoinVertical(lipgloss.Left, header, box, footer)
