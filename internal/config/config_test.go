@@ -66,6 +66,8 @@ func TestNormalizeOutputDirForWSL(t *testing.T) {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HTB_OUTPUT_DIR", "")
 	gotNoMnt := normalizeOutputDirForOS("linux", `C:\Users\anthg\HTB-Academy`, func(string) bool {
 		return false
 	})
