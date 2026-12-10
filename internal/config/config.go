@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -114,6 +115,32 @@ func ShortenHome(p string) string {
 	return p
 }
 
+func normalizeOutputDir(raw string) string {
+	return normalizeOutputDirForOS(runtime.GOOS, raw, func(p string) bool {
+		info, err := os.Stat(p)
+		return err == nil && info.IsDir()
+	})
+}
+
+func normalizeOutputDirForOS(goos, raw string, dirExists func(string) bool) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if goos != "windows" && len(trimmed) >= 3 &&
+		((trimmed[0] >= 'A' && trimmed[0] <= 'Z') || (trimmed[0] >= 'a' && trimmed[0] <= 'z')) &&
+		trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/') {
+		drive := strings.ToLower(trimmed[:1])
+		rest := strings.ReplaceAll(trimmed[2:], "\\", "/")
+		mntDrive := "/mnt/" + drive
+		if dirExists != nil && dirExists(mntDrive) {
+			return mntDrive + rest
+		}
+		return DefaultOutputDir()
+	}
+	return ExpandHome(trimmed)
+}
+
 // Load reads settings from explicitEnvPath if set, otherwise searches ./.env
 // and ~/.config/htbacademy2md/.env. Missing default files are not an error.
 func Load(explicitEnvPath string) (Settings, error) {
@@ -131,7 +158,8 @@ func Load(explicitEnvPath string) (Settings, error) {
 	}
 
 	candidates := []string{".env", DefaultEnvPath()}
-	for _, c := range candidates {
+	loadedLocal := false
+	for i, c := range candidates {
 		if vals, err := ParseEnvFile(c); err == nil {
 			if abs, absErr := filepath.Abs(c); absErr == nil {
 				s.EnvPath = abs
@@ -139,7 +167,24 @@ func Load(explicitEnvPath string) (Settings, error) {
 				s.EnvPath = c
 			}
 			applyEnvValues(&s, vals)
-			return s, nil
+			loadedLocal = (i == 0)
+			break
+		}
+	}
+
+	// If a local ./.env omitted HTB_COOKIES or HTB_LABS_TOKEN, inherit them from the global config.
+	if loadedLocal && (s.Cookies == "" || s.LabsToken == "") {
+		if gVals, err := ParseEnvFile(DefaultEnvPath()); err == nil {
+			if s.Cookies == "" {
+				if v := gVals["HTB_COOKIES"]; v != "" {
+					s.Cookies = v
+				}
+			}
+			if s.LabsToken == "" {
+				if v := strings.TrimSpace(gVals["HTB_LABS_TOKEN"]); v != "" {
+					s.LabsToken = v
+				}
+			}
 		}
 	}
 
@@ -166,7 +211,7 @@ func applyEnvValues(s *Settings, env map[string]string) {
 		s.GeneratePDF = ParseBool(v)
 	}
 	if v, ok := env["HTB_OUTPUT_DIR"]; ok && v != "" {
-		s.OutputDir = ExpandHome(v)
+		s.OutputDir = normalizeOutputDir(v)
 	}
 	if v, ok := env["HTB_WORKERS"]; ok && v != "" {
 		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 && n <= 8 {

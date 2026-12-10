@@ -40,6 +40,7 @@ type LocalArtifacts struct {
 	MD       bool
 	Embedded bool
 	PDF      bool
+	Dir      string
 }
 
 // Any reports whether at least one artifact exists on disk.
@@ -74,7 +75,7 @@ func ScanLocalDownloads(root string) map[string]LocalArtifacts {
 			if err != nil {
 				continue
 			}
-			var art LocalArtifacts
+			art := LocalArtifacts{Dir: modDir}
 			for _, f := range files {
 				if f.IsDir() {
 					continue

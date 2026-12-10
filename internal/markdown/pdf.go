@@ -273,6 +273,7 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 }
 
 func renderMarkdownBodyHTML(md string) string {
+	md = StripFrontmatter(md)
 	if pandocBin, err := exec.LookPath("pandoc"); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

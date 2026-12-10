@@ -9,11 +9,31 @@ import (
 	"github.com/purpesec/htbmd-cli/internal/academy"
 )
 
-const AsciiBanner = `  _   _ _____ ____    ____  __  __ ____
- | | | |_   _| __ )  |___ \|  \/  |  _ \
- | |_| | | | |  _ \    __) | |\/| | | | |
- |  _  | | | | |_) |  / __/| |  | | |_| |
- |_| |_| |_| |____/  |_____|_|  |_|____/`
+const AsciiBanner = `  ██╗  ██╗████████╗██████╗ ██████╗ ███╗   ███╗██████╗
+  ██║  ██║╚══██╔══╝██╔══██╗╚════██╗████╗ ████║██╔══██╗
+  ███████║   ██║   ██████╔╝ █████╔╝██╔████╔██║██║  ██║
+  ██╔══██║   ██║   ██╔══██╗██╔═══╝ ██║╚██╔╝██║██║  ██║
+  ██║  ██║   ██║   ██████╔╝███████╗██║ ╚═╝ ██║██████╔╝
+  ╚═╝  ╚═╝   ╚═╝   ╚═════╝ ╚══════╝╚═╝     ╚═╝╚═════╝`
+
+// RenderBanner returns the styled two-tone ANSI-Shadow HTB2MD logo.
+func RenderBanner() string {
+	c2 := stCyan.Bold(true)
+	lines := []string{
+		"  " + stHTB.Render("██╗  ██╗████████╗██████╗ ") + c2.Render("██████╗ ") + stHTB.Render("███╗   ███╗██████╗ "),
+		"  " + stHTB.Render("██║  ██║╚══██╔══╝██╔══██╗") + c2.Render("╚════██╗") + stHTB.Render("████╗ ████║██╔══██╗"),
+		"  " + stHTB.Render("███████║   ██║   ██████╔╝") + c2.Render(" █████╔╝") + stHTB.Render("██╔████╔██║██║  ██║"),
+		"  " + stHTB.Render("██╔══██║   ██║   ██╔══██╗") + c2.Render("██╔═══╝ ") + stHTB.Render("██║╚██╔╝██║██║  ██║"),
+		"  " + stHTB.Render("██║  ██║   ██║   ██████╔╝") + c2.Render("███████╗") + stHTB.Render("██║ ╚═╝ ██║██████╔╝"),
+		"  " + stHTB.Render("╚═╝  ╚═╝   ╚═╝   ╚═════╝ ") + c2.Render("╚══════╝") + stHTB.Render("╚═╝     ╚═╝╚═════╝ "),
+	}
+	return strings.Join(lines, "\n")
+}
+
+// RenderSubtitle returns the console tagline with "by purpe" branding.
+func RenderSubtitle(section string) string {
+	return "  " + stText.Render(section) + stDim.Render("  ·  by ") + stPurple.Bold(true).Render("purpe")
+}
 
 var (
 	colHTB    = lipgloss.Color("#9fef00")
@@ -36,8 +56,9 @@ var (
 	stText    = lipgloss.NewStyle().Foreground(colText)
 	stBold    = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffffff")).Bold(true)
 	stDim     = lipgloss.NewStyle().Foreground(colDim)
-	stTabOn   = lipgloss.NewStyle().Foreground(lipgloss.Color("#0b1117")).Background(colHTB).Bold(true).Padding(0, 1)
-	stTabOff  = lipgloss.NewStyle().Foreground(colDim)
+	stTabOn    = lipgloss.NewStyle().Foreground(lipgloss.Color("#0b1117")).Background(colHTB).Bold(true).Padding(0, 1)
+	stSubTabOn = lipgloss.NewStyle().Foreground(colCyan).Background(colRowBg).Bold(true).Padding(0, 1)
+	stTabOff   = lipgloss.NewStyle().Foreground(colDim)
 	stRowSel  = lipgloss.NewStyle().Background(colRowBg).Foreground(lipgloss.Color("#ffffff")).Bold(true)
 	stBox     = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colBorder)
 	stBoxHTB  = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colHTB)
@@ -60,11 +81,13 @@ func areaStyle(area string) lipgloss.Style {
 	}
 }
 
-// difficultyPlain returns a fixed 6-char ASCII difficulty badge (e.g. [EASY], [MED ], [HARD]).
+// difficultyPlain returns a fixed 6-char ASCII difficulty badge (e.g. [VEZY], [EASY], [MED ], [HARD]).
 func difficultyPlain(diff string) string {
 	switch strings.ToLower(strings.TrimSpace(diff)) {
 	case "fundamental", "fundamentals":
 		return "[FUND]"
+	case "very easy":
+		return "[VEZY]"
 	case "easy":
 		return "[EASY]"
 	case "medium":
@@ -82,7 +105,7 @@ func difficultyPlain(diff string) string {
 func difficultyStyled(diff string) string {
 	tag := difficultyPlain(diff)
 	switch tag {
-	case "[FUND]":
+	case "[FUND]", "[VEZY]":
 		return stCyan.Render(tag)
 	case "[EASY]":
 		return stGreen.Render(tag)
