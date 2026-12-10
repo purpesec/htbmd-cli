@@ -13,6 +13,7 @@ Herramienta **CLI / TUI multiplataforma** escrita en Go para **Hack The Box Acad
   - Tarjeta lateral `[ TARGET INFO ]` con progreso, estado, artefactos locales y ruta exacta.
   - Selección múltiple (`Tab`, `Ctrl-A`) y descarga masiva por área (`Enter` sobre cabecera de área).
 - **Selector y descarga de Paths (`Ctrl-B`)**: filtra certificaciones (`CJCA`, `CDSA`, `CPTS`, `CWEE`...) y descarga el Path completo en paralelo.
+- **SearchSploit por puerto (`[s]`)**: en la tarjeta de automatización de una máquina, tras enumerar, busca exploits en Exploit-DB para cada servicio observado (redis, ssh, httpd...), fusiona las coincidencias por versión y producto, y marca con `P` las que declaran el mismo puerto.
 - **Dashboard de progreso en terminal (`Ctrl-T`)**:
   - **HTB Academy**: plan, Cubes, nivel, XP, vouchers, progreso por categoría, paths activos y módulos en curso.
   - **HTB Labs (API v4)**: rango, ownership de máquinas/challenges, distribución por SO, Pro Labs y actividad reciente (con `HTB_LABS_TOKEN` opcional).
