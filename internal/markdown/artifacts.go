@@ -42,7 +42,12 @@ func ScanLocalDownloads(root string) map[string]LocalArtifacts {
 			}
 			continue
 		}
-		mods, err := os.ReadDir(filepath.Join(root, area.Name()))
+		switch strings.ToLower(area.Name()) {
+		case "images", ".git", ".obsidian":
+			continue
+		}
+		areaDir := filepath.Join(root, area.Name())
+		mods, err := os.ReadDir(areaDir)
 		if err != nil {
 			continue
 		}
@@ -50,28 +55,35 @@ func ScanLocalDownloads(root string) map[string]LocalArtifacts {
 			if !mod.IsDir() {
 				continue
 			}
-			modDir := filepath.Join(root, area.Name(), mod.Name())
+			modDir := filepath.Join(areaDir, mod.Name())
 			files, err := os.ReadDir(modDir)
 			if err != nil {
 				continue
 			}
 			art := LocalArtifacts{Dir: modDir}
 			for _, f := range files {
-				if f.IsDir() {
+				if !f.Type().IsRegular() {
 					continue
 				}
-				info, iErr := f.Info()
-				if iErr != nil || info.Size() == 0 {
-					continue
-				}
+				// Avoid a stat for unrelated files and already confirmed formats.
 				low := strings.ToLower(f.Name())
+				var found *bool
 				switch {
 				case strings.HasSuffix(low, "-embedded.md"):
-					art.Embedded = true
+					found = &art.Embedded
 				case strings.HasSuffix(low, ".md"):
-					art.MD = true
+					found = &art.MD
 				case strings.HasSuffix(low, ".pdf"):
-					art.PDF = true
+					found = &art.PDF
+				default:
+					continue
+				}
+				if !*found {
+					info, err := f.Info()
+					*found = err == nil && info.Size() > 0
+				}
+				if art.MD && art.Embedded && art.PDF {
+					break
 				}
 			}
 			if art.Any() {
@@ -88,11 +100,16 @@ func HasLocalImages(mdPath string) bool {
 	if err != nil {
 		return false
 	}
+	dir := filepath.Dir(mdPath)
+	checked := make(map[string]bool)
 	for _, match := range extractMarkdownImages(string(data)) {
-		if strings.HasPrefix(match.imagePath, "images/module-") &&
-			!FileNonEmpty(filepath.Join(filepath.Dir(mdPath), match.imagePath)) {
+		if !strings.HasPrefix(match.imagePath, "images/module-") || checked[match.imagePath] {
+			continue
+		}
+		if !FileNonEmpty(filepath.Join(dir, match.imagePath)) {
 			return false
 		}
+		checked[match.imagePath] = true
 	}
 	return true
 }

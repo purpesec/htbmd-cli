@@ -43,14 +43,25 @@ type localDownloadsMsg struct {
 	artifacts map[string]markdown.LocalArtifacts
 }
 
-func (m *Model) scanDownloadsCmd() tea.Cmd {
-	m.scanID++
-	return scanDownloads(m.scanID, m.settings.OutputDir)
+// Concurrent catalogue and dashboard commands share one read-only snapshot.
+// A refresh, export or output directory change creates a new generation.
+type downloadSnapshot func() map[string]markdown.LocalArtifacts
+
+func newDownloadSnapshot(dir string) downloadSnapshot {
+	return sync.OnceValue(func() map[string]markdown.LocalArtifacts {
+		return markdown.ScanLocalDownloads(dir)
+	})
 }
 
-func scanDownloads(id uint64, dir string) tea.Cmd {
+func (m *Model) scanDownloadsCmd() tea.Cmd {
+	m.scanID++
+	m.localSnapshot = newDownloadSnapshot(m.settings.OutputDir)
+	return scanDownloads(m.scanID, m.localSnapshot)
+}
+
+func scanDownloads(id uint64, snapshot downloadSnapshot) tea.Cmd {
 	return func() tea.Msg {
-		return localDownloadsMsg{id, markdown.ScanLocalDownloads(dir)}
+		return localDownloadsMsg{id, snapshot()}
 	}
 }
 
@@ -71,6 +82,9 @@ func (m Model) openCatalogue(target screenState, refresh bool) (tea.Model, tea.C
 	}
 	if refresh || !m.syncedOnce {
 		cmd := m.startCatalogueLoad()
+		if refresh && cmd != nil {
+			cmd = tea.Batch(cmd, m.scanDownloadsCmd())
+		}
 		return m, cmd
 	}
 	return m, nil
@@ -154,5 +168,5 @@ func (m *Model) applyCatalogue(msg catalogueLoadedMsg) tea.Cmd {
 	if msg.usedAuth {
 		key = m.catalogueSessionKey()
 	}
-	return tea.Batch(func() tea.Msg { return writer.save(msg, key) }, m.scanDownloadsCmd())
+	return func() tea.Msg { return writer.save(msg, key) }
 }

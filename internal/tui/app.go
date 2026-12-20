@@ -129,12 +129,13 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 			pathSearch: searchField("filtrar CJCA, CDSA, CPTS, AI..."),
 		},
 		browserModel: browserModel{
-			cacheWriter:  &catalogueWriter{},
-			selectedIDs:  make(map[string]bool),
-			activeArea:   "ALL",
-			grouped:      true,
-			searchInput:  searchField("buscar modulo por nombre, slug o ID..."),
-			lastClickIdx: -1,
+			cacheWriter:   &catalogueWriter{},
+			localSnapshot: newDownloadSnapshot(settings.OutputDir),
+			selectedIDs:   make(map[string]bool),
+			activeArea:    "ALL",
+			grouped:       true,
+			searchInput:   searchField("buscar modulo por nombre, slug o ID..."),
+			lastClickIdx:  -1,
 		},
 		homeModel: homeModel{
 			homeCursor: homeCur,
@@ -173,7 +174,7 @@ func (m Model) Init() tea.Cmd {
 		textinput.Blink,
 		checkUpdateCmd(),
 		fetchCreatorCatalogCmd(),
-		scanDownloads(m.scanID, m.settings.OutputDir),
+		scanDownloads(m.scanID, m.localSnapshot),
 	}
 	if m.bgSyncing {
 		cmds = append(cmds, m.loadCatalogueCmd())

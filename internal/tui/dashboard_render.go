@@ -34,9 +34,16 @@ func getPalette() ansiPalette {
 
 // RenderAcademyDashboard writes the colored ASCII HTB Academy progress telemetry.
 func RenderAcademyDashboard(w io.Writer, r academy.ProgressReport, outputRoot string) {
+	renderAcademyDashboard(w, r, newDownloadSnapshot(outputRoot))
+}
+
+func renderAcademyDashboard(w io.Writer, r academy.ProgressReport, snapshot downloadSnapshot) {
 	p := getPalette()
 	sep := strings.Repeat("=", 74)
-	localMap := markdown.ScanLocalDownloads(outputRoot)
+	var localMap map[string]markdown.LocalArtifacts
+	if len(r.ModulesInProgress) > 0 || len(r.CompletedModules) > 0 {
+		localMap = snapshot()
+	}
 
 	fmt.Fprintf(w, "\n%s%s%s\n", p.dim, sep, p.rst)
 	fmt.Fprintf(w, "  %s[+] HTB ACADEMY // TELEMETRY & PROGRESS%s\n", p.htb, p.rst)

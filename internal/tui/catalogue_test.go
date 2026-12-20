@@ -148,6 +148,35 @@ func TestLateCatalogueAndScanResults(t *testing.T) {
 	}
 }
 
+func TestDashboardSharesAndRefreshesLocalSnapshot(t *testing.T) {
+	m := catalogueTestModel(t)
+	initial := scanDownloads(m.scanID, m.localSnapshot)().(localDownloadsMsg)
+	if len(initial.artifacts) != 0 {
+		t.Fatal("expected empty initial snapshot")
+	}
+	dir := filepath.Join(m.settings.OutputDir, "General", "example")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Example.md"), []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rep := academy.ProgressReport{CompletedModules: []academy.Module{{ID: 1, Name: "Example", Slug: "example"}}}
+	var buf strings.Builder
+	renderAcademyDashboard(&buf, rep, m.localSnapshot)
+	if strings.Contains(buf.String(), "[LOCAL]") {
+		t.Fatal("dashboard read the filesystem instead of the active snapshot")
+	}
+	m.screen = viewStats
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = next.(Model)
+	buf.Reset()
+	renderAcademyDashboard(&buf, rep, m.localSnapshot)
+	if !strings.Contains(buf.String(), "[LOCAL]") || len(initial.artifacts) != 0 {
+		t.Fatal("refresh failed to create an independent snapshot")
+	}
+}
+
 func TestCatalogueCacheSessionAndWriteOrder(t *testing.T) {
 	m := catalogueTestModel(t)
 	m.changeAcademySession("test cookie")

@@ -30,6 +30,7 @@ func (m Model) startStats(mode string) (tea.Model, tea.Cmd) {
 
 func (m Model) loadStatsCmd(mode string) tea.Cmd {
 	settings := m.settings
+	snapshot := m.localSnapshot
 	id := m.statsID
 	return func() tea.Msg {
 		var buf bytes.Buffer
@@ -40,7 +41,7 @@ func (m Model) loadStatsCmd(mode string) tea.Cmd {
 		case rep.AcademyErr != nil:
 			fmt.Fprintf(&buf, "\n  [!] %v\n", rep.AcademyErr)
 		case rep.Academy != nil:
-			RenderAcademyDashboard(&buf, *rep.Academy, settings.OutputDir)
+			renderAcademyDashboard(&buf, *rep.Academy, snapshot)
 		}
 		switch {
 		case errors.Is(rep.LabsErr, service.ErrMissingToken):
@@ -91,6 +92,11 @@ func (m Model) updateStatsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "r":
+		if m.statsMode != "labs" {
+			scan := m.scanDownloadsCmd()
+			next, load := m.startStats(m.statsMode)
+			return next, tea.Batch(scan, load)
+		}
 		return m.startStats(m.statsMode)
 	case "c", "ctrl+e":
 		m.returnScreen = viewHome

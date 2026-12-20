@@ -15,25 +15,26 @@ import (
 )
 
 type browserModel struct {
-	bgSyncing    bool
-	syncedOnce   bool
-	catalogueID  uint64
-	scanID       uint64
-	cacheWriter  *catalogueWriter
-	allModules   []academy.Module
-	localMap     map[string]markdown.LocalArtifacts
-	rows         []browserRow
-	cursor       int
-	scrollOffset int
-	selectedIDs  map[string]bool
-	activeArea   string // "ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"
-	activeDiff   string // "", "Fundamental", "Easy", "Medium", "Hard"
-	statusFilter string // "", "avail", "pending", "in_progress", "fav", "local"
-	grouped      bool
-	searchActive bool
-	searchInput  textinput.Model
-	lastClickIdx int
-	lastClickAt  time.Time
+	bgSyncing     bool
+	syncedOnce    bool
+	catalogueID   uint64
+	scanID        uint64
+	localSnapshot downloadSnapshot
+	cacheWriter   *catalogueWriter
+	allModules    []academy.Module
+	localMap      map[string]markdown.LocalArtifacts
+	rows          []browserRow
+	cursor        int
+	scrollOffset  int
+	selectedIDs   map[string]bool
+	activeArea    string // "ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"
+	activeDiff    string // "", "Fundamental", "Easy", "Medium", "Hard"
+	statusFilter  string // "", "avail", "pending", "in_progress", "fav", "local"
+	grouped       bool
+	searchActive  bool
+	searchInput   textinput.Model
+	lastClickIdx  int
+	lastClickAt   time.Time
 }
 
 type browserRow struct {

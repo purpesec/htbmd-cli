@@ -141,6 +141,7 @@ HTB_WORKERS=3
 - La primera descarga conserva el nombre habitual. Otros idiomas del mismo módulo usan el sufijo `-<id>-<idioma>` y sus propias imágenes.
 - La CLI y la TUI omiten por defecto las exportaciones completas, incluso al elegir un solo módulo. Para volver a descargar usa `htbmd -skip_existing=false` (TUI) o `htbmd -m 19 -skip_existing=false` (CLI).
 - Si cancelas o caduca la sesión, se detiene la cola y se conservan los archivos guardados. La CLI devuelve `130` al interrumpir una descarga con `Ctrl-C`.
+- El catálogo y el panel de progreso comparten el inventario local. Se actualiza al terminar una descarga o cambiar la carpeta de salida. Si modificas archivos fuera de la aplicación, pulsa `Ctrl-R` en el catálogo o `r` en el panel de progreso.
 - Si faltan textos o no se pueden guardar las imágenes solicitadas, la exportación informa del fallo. `-pdf=true` exige un PDF en la CLI; si el PDF solo está activado por configuración, un fallo del conversor genera un aviso.
 - El índice generado para Obsidian se llama `HTB-Academy-INDEX.md`. Solo incluye documentos de Academy identificados por su cabecera y nunca sustituye un `INDEX.md` personal.
 
@@ -159,6 +160,7 @@ htbmd-cli/
 │   ├── export/         # Planificación de lotes, concurrencia, cancelación y eventos
 │   ├── labs/           # Cliente HTB Labs API v4 (Bearer token)
 │   ├── markdown/       # Limpieza Markdown, imágenes paralelas/Base64 y PDF multiplataforma
+│   ├── parallel/       # Concurrencia acotada para secciones, imágenes y páginas del catálogo
 │   ├── service/        # Catálogo, sesión y progreso compartidos por CLI y TUI
 │   ├── storage/        # Escritura atómica de documentos, configuración y cachés
 │   └── tui/            # Pantallas Bubble Tea, navegación y presentación en terminal
@@ -168,6 +170,17 @@ htbmd-cli/
 ```
 
 ---
+
+## Medir el rendimiento local
+
+Los benchmarks usan un servidor HTTP local y directorios temporales. No requieren credenciales. Para comparar dos revisiones, usa la misma máquina y versión de Go.
+
+```bash
+go test ./internal/academy -run '^$' -bench '^BenchmarkExportEmbedded$' -benchmem -benchtime=5x -count=5 -cpu=4
+go test ./internal/markdown -run '^$' -bench '^BenchmarkScanLocalDownloads$' -benchmem -benchtime=50x -count=5 -cpu=4
+```
+
+El primer caso exporta Markdown local e incrustado con 24 imágenes de 128 KiB, sin conversión a PDF. El segundo recorre 100 carpetas de módulos con 900 archivos en total. Compara la mediana de `ns/op` (tiempo) y `B/op` (bytes asignados en total por operación). Esta última métrica no mide el pico de RAM.
 
 ## Publicación de releases (GitHub + npm)
 
