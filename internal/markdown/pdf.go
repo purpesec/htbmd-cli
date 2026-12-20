@@ -179,6 +179,10 @@ func findHeadlessBrowser() (string, string) {
 
 // ConvertToPDF converts markdownContent into pdfPath using the best available local engine.
 func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, error) {
+	return ConvertToPDFContext(context.Background(), title, markdownContent, targetDir, pdfPath)
+}
+
+func ConvertToPDFContext(ctx context.Context, title, markdownContent, targetDir, pdfPath string) (string, error) {
 	finalPDF, err := filepath.Abs(pdfPath)
 	if err != nil {
 		return "", err
@@ -200,7 +204,7 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 			lastErr = err
 			return false
 		}
-		if err := runCommandTimeout(120*time.Second, absDir, bin, args...); err != nil {
+		if err := runCommandTimeout(ctx, 120*time.Second, absDir, bin, args...); err != nil {
 			lastErr = err
 			return false
 		}
@@ -210,7 +214,7 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 		}
 		return true
 	}
-	bodyHTML := renderMarkdownBodyHTML(markdownContent)
+	bodyHTML := renderMarkdownBodyHTML(ctx, markdownContent)
 	fullHTML := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -297,10 +301,10 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 	return "", lastErr
 }
 
-func renderMarkdownBodyHTML(md string) string {
+func renderMarkdownBodyHTML(ctx context.Context, md string) string {
 	md = StripFrontmatter(md)
 	if pandocBin, err := exec.LookPath("pandoc"); err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, pandocBin, "--from=gfm", "--to=html5")
 		cmd.Stdin = strings.NewReader(md)
@@ -313,8 +317,8 @@ func renderMarkdownBodyHTML(md string) string {
 	return ToHTML(md)
 }
 
-func runCommandTimeout(timeout time.Duration, workDir, bin string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func runCommandTimeout(parent context.Context, timeout time.Duration, workDir, bin string, args ...string) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = workDir

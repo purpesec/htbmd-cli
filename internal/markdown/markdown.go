@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -370,6 +371,10 @@ type imageFetchJob struct {
 // ProcessImagesForVariants downloads every unique image concurrently once and
 // produces both local-image (images/module-...) and Base64-embedded Markdown variants.
 func ProcessImagesForVariants(sections []string, moduleID, targetDir string, saveLocal, saveEmbedded bool) ([]string, []string, error) {
+	return ProcessImagesContext(context.Background(), sections, moduleID, targetDir, saveLocal, saveEmbedded)
+}
+
+func ProcessImagesContext(ctx context.Context, sections []string, moduleID, targetDir string, saveLocal, saveEmbedded bool) ([]string, []string, error) {
 	if saveLocal {
 		if err := os.MkdirAll(filepath.Join(targetDir, "images"), 0755); err != nil {
 			return nil, nil, fmt.Errorf("could not create images directory: %w", err)
@@ -417,14 +422,21 @@ func ProcessImagesForVariants(sections []string, moduleID, targetDir string, sav
 			wg.Add(1)
 			go func(pos int, j imageFetchJob) {
 				defer wg.Done()
-				imageSem <- struct{}{}
+				select {
+				case imageSem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
 				defer func() { <-imageSem }()
-				results[pos] = fetchAndStoreImage(j.fullURL, moduleID, j.counter, targetDir, saveLocal, saveEmbedded)
+				results[pos] = fetchAndStoreImage(ctx, j.fullURL, moduleID, j.counter, targetDir, saveLocal, saveEmbedded)
 			}(idx, job)
 		}
 		wg.Wait()
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	resultByURL := make(map[string]downloadedImage, len(orderedJobs))
 	missing := 0
 	for idx, job := range orderedJobs {
@@ -503,9 +515,9 @@ func ProcessImagesForVariants(sections []string, moduleID, targetDir string, sav
 	return localOut, embedOut, nil
 }
 
-func fetchAndStoreImage(fileURL, moduleID string, counter int, targetDir string, saveLocal, saveEmbedded bool) downloadedImage {
+func fetchAndStoreImage(ctx context.Context, fileURL, moduleID string, counter int, targetDir string, saveLocal, saveEmbedded bool) downloadedImage {
 	out := downloadedImage{fallbackURL: fileURL}
-	content, resolvedURL, err := fetchImageBytes(fileURL)
+	content, resolvedURL, err := fetchImageBytes(ctx, fileURL)
 	if err != nil || len(content) == 0 {
 		return out
 	}
@@ -555,11 +567,11 @@ func imageCandidateURLs(fileURL string) []string {
 	return candidates
 }
 
-func fetchImageBytes(fileURL string) ([]byte, string, error) {
+func fetchImageBytes(ctx context.Context, fileURL string) ([]byte, string, error) {
 	candidates := imageCandidateURLs(fileURL)
 	var lastErr error
 	for _, candidate := range candidates {
-		content, _, err := getImageOnce(candidate)
+		content, _, err := getImageOnce(ctx, candidate)
 		if err == nil {
 			return content, candidate, nil
 		}
@@ -568,8 +580,8 @@ func fetchImageBytes(fileURL string) ([]byte, string, error) {
 	return nil, fileURL, lastErr
 }
 
-func getImageOnce(imageURL string) ([]byte, int, error) {
-	req, err := http.NewRequest(http.MethodGet, imageURL, nil)
+func getImageOnce(ctx context.Context, imageURL string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {
 		return nil, 0, err
 	}

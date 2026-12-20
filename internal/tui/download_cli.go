@@ -11,6 +11,7 @@ import (
 
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/export"
 )
 
 // CLIDownloadUI renders the live colorized export table + sticky progress bar for non-TUI CLI mode.
@@ -23,11 +24,6 @@ type CLIDownloadUI struct {
 	startedAt   time.Time
 	mu          sync.Mutex
 	done        int
-	Exported    int
-	Unlocked    int
-	Existed     int
-	Paid        int
-	Failed      int
 	active      map[string]string
 	spinIdx     int
 	stopped     bool
@@ -100,6 +96,22 @@ func (u *CLIDownloadUI) SetStage(moduleID, stage string) {
 	}
 }
 
+func (u *CLIDownloadUI) Handle(ev export.Event) {
+	res := ev.Result
+	switch ev.Kind {
+	case export.Stage:
+		u.SetStage(res.ModuleID, ev.Stage)
+	case export.Exported:
+		u.LogSuccess(res, ev.Duration)
+	case export.Existing:
+		u.LogExists(res)
+	case export.Paid:
+		u.LogPaid(res.ModuleID, res.Area, res.Title, ev.Cubes)
+	case export.Failed:
+		u.LogError(res.ModuleID, ev.Err)
+	}
+}
+
 func (u *CLIDownloadUI) clearStatusLineLocked() {
 	if u.interactive {
 		fmt.Fprint(u.w, "\r\033[K")
@@ -152,10 +164,6 @@ func (u *CLIDownloadUI) LogSuccess(res academy.ExportResult, dur time.Duration) 
 	defer u.mu.Unlock()
 	delete(u.active, res.ModuleID)
 	u.done++
-	u.Exported++
-	if res.AutoUnlocked {
-		u.Unlocked++
-	}
 	u.clearStatusLineLocked()
 
 	p := u.pal
@@ -190,7 +198,6 @@ func (u *CLIDownloadUI) LogExists(res academy.ExportResult) {
 	defer u.mu.Unlock()
 	delete(u.active, res.ModuleID)
 	u.done++
-	u.Existed++
 	u.clearStatusLineLocked()
 
 	p := u.pal
@@ -207,7 +214,6 @@ func (u *CLIDownloadUI) LogPaid(moduleID, area, name string, cubes int) {
 	defer u.mu.Unlock()
 	delete(u.active, moduleID)
 	u.done++
-	u.Paid++
 	u.clearStatusLineLocked()
 
 	p := u.pal
@@ -224,7 +230,6 @@ func (u *CLIDownloadUI) LogError(moduleID string, err error) {
 	defer u.mu.Unlock()
 	delete(u.active, moduleID)
 	u.done++
-	u.Failed++
 	u.clearStatusLineLocked()
 
 	p := u.pal
@@ -235,7 +240,7 @@ func (u *CLIDownloadUI) LogError(moduleID string, err error) {
 	}
 }
 
-func (u *CLIDownloadUI) Finish(preSkippedPaid int) {
+func (u *CLIDownloadUI) Finish(summary export.Progress, preSkippedPaid int, runErr error) {
 	u.mu.Lock()
 	if !u.stopped {
 		u.stopped = true
@@ -252,16 +257,22 @@ func (u *CLIDownloadUI) Finish(preSkippedPaid int) {
 	sep := strings.Repeat("=", 76)
 	dash := strings.Repeat("-", 72)
 	errCol := p.grn
-	if u.Failed > 0 {
+	if summary.Failed > 0 {
 		errCol = p.red
 	}
 	fmt.Fprintf(u.w, "\n%s%s%s\n", p.dim, sep, p.rst)
-	fmt.Fprintf(u.w, "  %s[+] EXPORT COMPLETE%s  %s(elapsed: %s)%s\n", p.htb, p.rst, p.dim, FormatDurationMMSS(time.Since(u.startedAt)), p.rst)
+	title := p.htb + "[+] EXPORT COMPLETE"
+	if runErr != nil || summary.Done < u.total {
+		title = fmt.Sprintf("%s[!] EXPORT INTERRUPTED (%d/%d)", p.red, summary.Done, u.total)
+	} else if summary.Failed > 0 {
+		title = p.red + "[!] EXPORT WITH ERRORS"
+	}
+	fmt.Fprintf(u.w, "  %s%s  %s(elapsed: %s)%s\n", title, p.rst, p.dim, FormatDurationMMSS(time.Since(u.startedAt)), p.rst)
 	fmt.Fprintf(u.w, "  %s%s%s\n", p.dim, dash, p.rst)
 	fmt.Fprintf(u.w, "  Exported : %s%-3d%s (%d auto-unlocked)   %s|%s  Already local : %s%d%s\n",
-		p.htb, u.Exported, p.rst, u.Unlocked, p.dim, p.rst, p.cyn, u.Existed, p.rst)
+		p.htb, summary.Exported, p.rst, summary.Unlocked, p.dim, p.rst, p.cyn, summary.Existing, p.rst)
 	fmt.Fprintf(u.w, "  Paid/Skip: %s%-3d%s                      %s|%s  Errors        : %s%d%s\n",
-		p.yel, u.Paid+preSkippedPaid, p.rst, p.dim, p.rst, errCol, u.Failed, p.rst)
+		p.yel, summary.Paid+preSkippedPaid, p.rst, p.dim, p.rst, errCol, summary.Failed, p.rst)
 	fmt.Fprintf(u.w, "  Saved in : %s%s%s\n", p.bld, u.outputRoot, p.rst)
 	fmt.Fprintf(u.w, "%s%s%s\n", p.dim, sep, p.rst)
 }

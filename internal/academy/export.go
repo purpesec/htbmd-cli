@@ -1,6 +1,7 @@
 package academy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -87,22 +88,22 @@ func withLanguage(apiURL, lang string) string {
 	return apiURL + "?language=" + url.QueryEscape(lang)
 }
 
-func fetchModuleMetadata(client *http.Client, baseURL, moduleID, refererURL string) (ModuleData, error) {
+func fetchModuleMetadata(ctx context.Context, client *http.Client, baseURL, moduleID, refererURL string) (ModuleData, error) {
 	var resp struct {
 		Data ModuleData `json:"data"`
 	}
-	err := getJSON(client, fmt.Sprintf("%s/api/v2/modules/%s", strings.TrimRight(baseURL, "/"), moduleID), refererURL, "module metadata", &resp)
+	err := getJSONContext(ctx, client, fmt.Sprintf("%s/api/v2/modules/%s", strings.TrimRight(baseURL, "/"), moduleID), refererURL, "module metadata", &resp)
 	return resp.Data, err
 }
 
-func fetchModuleSections(client *http.Client, baseURL, moduleID, refererURL string) ([]Section, error) {
+func fetchModuleSections(ctx context.Context, client *http.Client, baseURL, moduleID, refererURL string) ([]Section, error) {
 	var resp struct {
 		Data []struct {
 			Group    string    `json:"group"`
 			Sections []Section `json:"sections"`
 		} `json:"data"`
 	}
-	if err := getJSON(client, fmt.Sprintf("%s/api/v3/modules/%s/sections", strings.TrimRight(baseURL, "/"), moduleID), refererURL, "module sections", &resp); err != nil {
+	if err := getJSONContext(ctx, client, fmt.Sprintf("%s/api/v3/modules/%s/sections", strings.TrimRight(baseURL, "/"), moduleID), refererURL, "module sections", &resp); err != nil {
 		return nil, err
 	}
 	var all []Section
@@ -113,7 +114,7 @@ func fetchModuleSections(client *http.Client, baseURL, moduleID, refererURL stri
 	return all, nil
 }
 
-func fetchSectionContent(client *http.Client, baseURL, moduleID string, sectionID int, lang string) (string, error) {
+func fetchSectionContent(ctx context.Context, client *http.Client, baseURL, moduleID string, sectionID int, lang string) (string, error) {
 	base := strings.TrimRight(baseURL, "/")
 	apiURL := withLanguage(fmt.Sprintf("%s/api/v2/modules/%s/sections/%d", base, moduleID, sectionID), lang)
 	sectionReferer := fmt.Sprintf("%s/app/module/%s/section/%d", base, moduleID, sectionID)
@@ -122,7 +123,7 @@ func fetchSectionContent(client *http.Client, baseURL, moduleID string, sectionI
 			Content *string `json:"content"`
 		} `json:"data"`
 	}
-	if err := getJSON(client, apiURL, sectionReferer, fmt.Sprintf("section %d", sectionID), &resp); err != nil {
+	if err := getJSONContext(ctx, client, apiURL, sectionReferer, fmt.Sprintf("section %d", sectionID), &resp); err != nil {
 		return "", err
 	}
 	if resp.Data.Content == nil {
@@ -131,14 +132,23 @@ func fetchSectionContent(client *http.Client, baseURL, moduleID string, sectionI
 	return strings.ReplaceAll(*resp.Data.Content, "\r\n", "\n"), nil
 }
 
-// ExportModule downloads a module (auto-unlocking free ones if enabled) and writes
-// local Markdown (+ images/), Base64-embedded Markdown, and PDF.
+// ExportModule exports a single module outside a cancellable batch.
 func ExportModule(client *http.Client, module ModuleRef, opts ExportOptions) (ExportResult, error) {
-	return ExportModuleWithBase(client, BaseURL, module, opts)
+	return ExportModuleContext(context.Background(), client, module, opts)
+}
+
+// ExportModuleContext downloads a module (auto-unlocking free ones if enabled) and writes
+// local Markdown (+ images/), Base64-embedded Markdown, and PDF.
+func ExportModuleContext(ctx context.Context, client *http.Client, module ModuleRef, opts ExportOptions) (ExportResult, error) {
+	return exportModule(ctx, client, BaseURL, module, opts)
 }
 
 // ExportModuleWithBase is the base-URL-injectable variant for tests.
 func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef, opts ExportOptions) (ExportResult, error) {
+	return exportModule(context.Background(), client, baseURL, module, opts)
+}
+
+func exportModule(ctx context.Context, client *http.Client, baseURL string, module ModuleRef, opts ExportOptions) (ExportResult, error) {
 	res := ExportResult{ModuleID: module.ID, Area: module.Area, Slug: module.Slug}
 	setStage := func(stage string) {
 		if opts.OnStage != nil {
@@ -147,7 +157,7 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	}
 	setStage("meta")
 
-	meta, err := fetchModuleMetadata(client, baseURL, module.ID, module.RefererURL)
+	meta, err := fetchModuleMetadata(ctx, client, baseURL, module.ID, module.RefererURL)
 	if err != nil {
 		return res, err
 	}
@@ -246,8 +256,11 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		}
 		if rawMD, readErr := os.ReadFile(srcMD); readErr == nil {
 			setStage("pdf")
-			engine, pdfErr := markdown.ConvertToPDF(title, string(rawMD), targetDir, pdfFile)
+			engine, pdfErr := markdown.ConvertToPDFContext(ctx, title, string(rawMD), targetDir, pdfFile)
 			if pdfErr != nil {
+				if err := ctx.Err(); err != nil {
+					return res, err
+				}
 				res.PDFPath = ""
 				res.PDFWarning = pdfErr.Error()
 				if opts.RequirePDF {
@@ -271,11 +284,11 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 			return res, fmt.Errorf("module %q (ID %s) is locked (Free / 0 Cubes); unlock it or enable -auto_unlock", meta.Name, module.ID)
 		}
 		setStage("unlock")
-		if err := unlockModule(client, baseURL, module.ID); err != nil {
+		if err := unlockModule(ctx, client, baseURL, module.ID); err != nil {
 			return res, err
 		}
 		res.AutoUnlocked = true
-		if refreshed, rErr := fetchModuleMetadata(client, baseURL, module.ID, module.RefererURL); rErr == nil {
+		if refreshed, rErr := fetchModuleMetadata(ctx, client, baseURL, module.ID, module.RefererURL); rErr == nil {
 			meta = refreshed
 		}
 	}
@@ -288,7 +301,7 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	}
 
 	setStage("sec")
-	sections, err := fetchModuleSections(client, baseURL, module.ID, sectionsReferer)
+	sections, err := fetchModuleSections(ctx, client, baseURL, module.ID, sectionsReferer)
 	if err != nil {
 		return res, err
 	}
@@ -298,18 +311,18 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	res.SectionCount = len(sections)
 
 	pagesContent := make([]string, len(sections))
-	firstContent, err := fetchSectionContent(client, baseURL, module.ID, sections[0].ID, opts.Lang)
+	firstContent, err := fetchSectionContent(ctx, client, baseURL, module.ID, sections[0].ID, opts.Lang)
 	if err != nil {
 		var statusErr *HTTPStatusError
 		if !res.AutoUnlocked && opts.AutoUnlock && meta.CubesToUnlock.free() &&
 			errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusForbidden {
 			setStage("unlock")
-			if unlockErr := unlockModule(client, baseURL, module.ID); unlockErr != nil {
+			if unlockErr := unlockModule(ctx, client, baseURL, module.ID); unlockErr != nil {
 				return res, unlockErr
 			}
 			res.AutoUnlocked = true
 			setStage("sec")
-			firstContent, err = fetchSectionContent(client, baseURL, module.ID, sections[0].ID, opts.Lang)
+			firstContent, err = fetchSectionContent(ctx, client, baseURL, module.ID, sections[0].ID, opts.Lang)
 		}
 		if err != nil {
 			return res, err
@@ -336,7 +349,7 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 				if failed {
 					return
 				}
-				content, sErr := fetchSectionContent(client, baseURL, module.ID, sec.ID, opts.Lang)
+				content, sErr := fetchSectionContent(ctx, client, baseURL, module.ID, sec.ID, opts.Lang)
 				if sErr != nil {
 					errMu.Lock()
 					if firstErr == nil {
@@ -371,7 +384,7 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	var localSections, embeddedSections []string
 	if opts.LocalImages || opts.EmbedImages {
 		setStage("img")
-		localSections, embeddedSections, err = markdown.ProcessImagesForVariants(pagesContent, imageID, targetDir, opts.LocalImages, opts.EmbedImages)
+		localSections, embeddedSections, err = markdown.ProcessImagesContext(ctx, pagesContent, imageID, targetDir, opts.LocalImages, opts.EmbedImages)
 		if err != nil {
 			return res, err
 		}
@@ -379,6 +392,9 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		localSections = markdown.FixImageURLs(pagesContent)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	fmMeta := markdown.FrontmatterMeta{
 		Title:       title,
 		ModuleID:    module.ID,
@@ -408,8 +424,11 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 
 	if opts.GeneratePDF {
 		setStage("pdf")
-		engine, pdfErr := markdown.ConvertToPDF(title, pdfSourceMD, targetDir, pdfFile)
+		engine, pdfErr := markdown.ConvertToPDFContext(ctx, title, pdfSourceMD, targetDir, pdfFile)
 		if pdfErr != nil {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
 			res.PDFPath = ""
 			res.PDFWarning = pdfErr.Error()
 			if opts.RequirePDF {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/export"
 	"github.com/purpesec/htbmd-cli/internal/tui"
 )
 
@@ -184,17 +185,10 @@ func Run(args []string, version string) int {
 	}
 	pubClient := academy.NewPublicClient()
 
-	opts := academy.ExportOptions{
-		Lang:           settings.Lang,
-		LocalImages:    settings.LocalImages,
-		EmbedImages:    settings.EmbedImages,
-		GeneratePDF:    settings.GeneratePDF,
-		RequirePDF:     setFlags["pdf"] && settings.GeneratePDF,
-		AutoUnlock:     *autoUnlockFlag,
-		SkipExisting:   *skipExistingFlag,
-		OutputRoot:     settings.OutputDir,
-		OrganizeByArea: *organizeFlag,
-	}
+	opts := export.Options(settings)
+	opts.RequirePDF = setFlags["pdf"] && settings.GeneratePDF
+	opts.SkipExisting = *skipExistingFlag
+	opts.OrganizeByArea = *organizeFlag
 
 	if *downloadAreaFlag != "" {
 		return runDownloadAreaCLI(pubClient, authClient, *downloadAreaFlag, *publicFlag, opts, settings.Workers)

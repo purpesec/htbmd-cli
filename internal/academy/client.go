@@ -2,6 +2,7 @@ package academy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,9 +115,13 @@ func IsAcademyURL(u *url.URL) bool {
 }
 
 func getJSON(client *http.Client, apiURL, refererURL, resource string, result any) error {
+	return getJSONContext(context.Background(), client, apiURL, refererURL, resource, result)
+}
+
+func getJSONContext(ctx context.Context, client *http.Client, apiURL, refererURL, resource string, result any) error {
 	const maxAttempts = 4
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		req, err := http.NewRequest(http.MethodGet, apiURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 		if err != nil {
 			return err
 		}
@@ -126,7 +131,11 @@ func getJSON(client *http.Client, apiURL, refererURL, resource string, result an
 			req.Header.Set("Referer", refererURL)
 		}
 
-		apiSem <- struct{}{}
+		select {
+		case apiSem <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			<-apiSem
@@ -137,7 +146,11 @@ func getJSON(client *http.Client, apiURL, refererURL, resource string, result an
 			wait := retryDelay(resp.Header.Get("Retry-After"), attempt)
 			resp.Body.Close()
 			<-apiSem
-			time.Sleep(wait)
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			continue
 		}
 
@@ -209,10 +222,10 @@ func readXSRFToken(client *http.Client, baseURL string) string {
 	return ""
 }
 
-func refreshCSRFCookie(client *http.Client, baseURL string) string {
+func refreshCSRFCookie(ctx context.Context, client *http.Client, baseURL string) string {
 	base := strings.TrimRight(baseURL, "/")
 	for _, ep := range []string{base + "/api/v2/csrf-cookie", base + "/sanctum/csrf-cookie"} {
-		req, err := http.NewRequest(http.MethodGet, ep, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep, nil)
 		if err != nil {
 			continue
 		}
@@ -231,20 +244,20 @@ func refreshCSRFCookie(client *http.Client, baseURL string) string {
 	return readXSRFToken(client, base)
 }
 
-func unlockModule(client *http.Client, baseURL, moduleID string) error {
+func unlockModule(ctx context.Context, client *http.Client, baseURL, moduleID string) error {
 	unlockMu.Lock()
 	defer unlockMu.Unlock()
 
 	base := strings.TrimRight(baseURL, "/")
 	token := readXSRFToken(client, base)
 	if token == "" {
-		token = refreshCSRFCookie(client, base)
+		token = refreshCSRFCookie(ctx, client, base)
 	}
 	unlockURL := fmt.Sprintf("%s/api/v2/modules/%s/unlock", base, moduleID)
 	referer := fmt.Sprintf("%s/app/module/%s", base, moduleID)
 
 	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequest(http.MethodPost, unlockURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, unlockURL, nil)
 		if err != nil {
 			return err
 		}
@@ -267,7 +280,7 @@ func unlockModule(client *http.Client, baseURL, moduleID string) error {
 			return nil
 		}
 		if resp.StatusCode == 419 && attempt == 0 {
-			token = refreshCSRFCookie(client, base)
+			token = refreshCSRFCookie(ctx, client, base)
 			continue
 		}
 		if resp.StatusCode == http.StatusUnauthorized {

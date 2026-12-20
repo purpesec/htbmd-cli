@@ -2,6 +2,7 @@ package academy
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -320,7 +321,7 @@ func FetchAuthenticatedCatalogueWithBase(client *http.Client, baseURL string) ([
 
 // FetchPublicCatalogue scrapes the public /catalogue page without authentication.
 func FetchPublicCatalogue(client *http.Client) ([]Module, error) {
-	doc, err := fetchHTML(client, catalogueURL)
+	doc, err := fetchHTML(context.Background(), client, catalogueURL)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +334,7 @@ func FetchPublicCatalogue(client *http.Client) ([]Module, error) {
 
 // AddPublicCosts enriches public catalogue entries with unlock costs inferred from /catalogue/paths.
 func AddPublicCosts(client *http.Client, modules []Module) error {
-	doc, err := fetchHTML(client, cataloguePathsURL)
+	doc, err := fetchHTML(context.Background(), client, cataloguePathsURL)
 	if err != nil {
 		return err
 	}
@@ -495,8 +496,12 @@ func academyLink(href string) (*url.URL, bool) {
 	return link, IsAcademyURL(link)
 }
 
-func fetchHTML(client *http.Client, pageURL string) (*html.Node, error) {
-	resp, err := client.Get(pageURL)
+func fetchHTML(ctx context.Context, client *http.Client, pageURL string) (*html.Node, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("could not load %s: %w", pageURL, err)
 	}
@@ -693,8 +698,8 @@ func moduleRefFromPath(path string) (ModuleRef, bool) {
 	return ModuleRef{ID: parts[0], RefererURL: BaseURL + "/app" + path}, true
 }
 
-func ResolvePreview(client *http.Client, previewURL string) (ModuleRef, error) {
-	doc, err := fetchHTML(client, previewURL)
+func resolvePreview(ctx context.Context, client *http.Client, previewURL string) (ModuleRef, error) {
+	doc, err := fetchHTML(ctx, client, previewURL)
 	if err != nil {
 		return ModuleRef{}, err
 	}
@@ -738,7 +743,7 @@ func ResolveModule(client *http.Client, input string, preloaded []Module) (Modul
 			return mod, nil
 		}
 		if slug := previewSlug(link.Path); slug != "" {
-			ref, err := ResolvePreview(client, BaseURL+previewPrefix+slug)
+			ref, err := resolvePreview(context.Background(), client, BaseURL+previewPrefix+slug)
 			if err == nil {
 				ref.Slug = slug
 			}
@@ -768,24 +773,15 @@ func ResolveModule(client *http.Client, input string, preloaded []Module) (Modul
 	if match == nil {
 		return ModuleRef{}, fmt.Errorf("no exact match for %q", input)
 	}
-	if match.ID > 0 {
-		return ModuleRef{
-			ID:         strconv.Itoa(match.ID),
-			RefererURL: fmt.Sprintf("%s/app/module/%d", BaseURL, match.ID),
-			Area:       match.Area,
-			Slug:       match.Slug,
-		}, nil
-	}
-	ref, err := ResolvePreview(client, match.PreviewURL)
-	if err == nil {
-		ref.Area = match.Area
-		ref.Slug = match.Slug
-	}
-	return ref, err
+	return RefFromModule(client, *match)
 }
 
 // RefFromModule converts a catalogue Module into a ModuleRef (resolving preview if needed).
 func RefFromModule(publicClient *http.Client, m Module) (ModuleRef, error) {
+	return RefFromModuleContext(context.Background(), publicClient, m)
+}
+
+func RefFromModuleContext(ctx context.Context, publicClient *http.Client, m Module) (ModuleRef, error) {
 	if m.ID > 0 {
 		return ModuleRef{
 			ID:         strconv.Itoa(m.ID),
@@ -794,7 +790,7 @@ func RefFromModule(publicClient *http.Client, m Module) (ModuleRef, error) {
 			Slug:       m.Slug,
 		}, nil
 	}
-	ref, err := ResolvePreview(publicClient, m.PreviewURL)
+	ref, err := resolvePreview(ctx, publicClient, m.PreviewURL)
 	if err == nil {
 		ref.Area = m.Area
 		ref.Slug = m.Slug
