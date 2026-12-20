@@ -3,9 +3,13 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +17,47 @@ import (
 
 	"golang.org/x/net/websocket"
 )
+
+func TestLinuxLoginNeedsDisplayNotLocalTerminal(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux display environment")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "chromium")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 7\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SSH_CONNECTION", "fixture")
+	t.Setenv("HTB_BROWSER", "")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	_, err := BrowserLogin(t.Context(), Options{OnStatus: func(string) {
+		t.Error("attempted to launch a browser without a display")
+	}})
+	if !errors.Is(err, ErrNoDisplay) {
+		t.Fatalf("expected display diagnostic, got %v", err)
+	}
+	for _, env := range []string{"DISPLAY", "WAYLAND_DISPLAY", "HTB_BROWSER"} {
+		t.Run(env, func(t *testing.T) {
+			value := map[string]string{"DISPLAY": "localhost:10.0", "WAYLAND_DISPLAY": "wayland-0", "HTB_BROWSER": bin}
+			t.Setenv(env, value[env])
+			if _, path, err := LoginBrowser(); err != nil || path != bin {
+				t.Fatalf("valid launcher rejected: %s %v", path, err)
+			}
+		})
+	}
+}
+
+func TestStartupFailureIsNotReportedAsWindowClose(t *testing.T) {
+	done := make(chan error, 1)
+	failure := errors.New("exit status 7")
+	done <- failure
+	_, err := waitForCDPTarget(t.Context(), 0, done, time.Second)
+	if !errors.Is(err, failure) {
+		t.Fatalf("lost browser startup failure: %v", err)
+	}
+}
 
 func TestRunCDPLoginCapturesAcademyAndLabsUnifiedSSO(t *testing.T) {
 	var navigatedToLabs atomic.Bool

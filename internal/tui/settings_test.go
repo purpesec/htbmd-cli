@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -17,6 +18,31 @@ func newTestSettingsModel(t *testing.T) Model {
 	t.Setenv("USERPROFILE", dir)
 	t.Chdir(dir)
 	return newModel(config.Defaults(), true, false)
+}
+
+func TestHeadlessLoginOpensManualSettings(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux display environment")
+	}
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("HTB_BROWSER", "")
+	m := catalogueTestModel(t)
+	if !strings.Contains(m.View(), "Acceso manual") {
+		t.Fatal("home offers a browser login without a display")
+	}
+	for range 2 {
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+		m = next.(Model)
+		if cmd != nil || m.cfgLoginRunning || m.screen != viewConfig || m.cfgEditingField != 0 {
+			t.Fatal("expected manual settings without starting SSO or editing a field")
+		}
+		for _, hint := range []string{"Sin pantalla", "[2] Cookie", "[9] Token"} {
+			if !strings.Contains(m.View(), hint) {
+				t.Fatalf("missing %q in %s", hint, m.View())
+			}
+		}
+	}
 }
 
 func TestConfigCancelAndFailedSave(t *testing.T) {

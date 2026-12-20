@@ -21,10 +21,18 @@ func waitLoginEventCmd(ch <-chan loginEventMsg) tea.Cmd {
 }
 
 func (m *Model) startBrowserLogin() tea.Cmd {
+	if m.browserErr != nil {
+		if m.screen == viewHome {
+			m.screen = viewConfig
+			m.cfgEditingField = 0
+		}
+		m.cfgNotice = "Acceso: [2] Cookie · [9] Token de Labs"
+		return nil
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan loginEventMsg, 16)
 	m.cfgLoginRunning = true
-	m.cfgLoginStatus = "Starting browser for HTB unified SSO login..."
+	m.cfgLoginStatus = "Abriendo el navegador para iniciar sesión…"
 	m.cfgLoginCh = ch
 	m.cfgLoginCancel = cancel
 	m.cfgNotice = ""
@@ -64,7 +72,7 @@ func (m Model) applyLogin(msg loginEventMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		notice := "[!] " + msg.err.Error()
 		if errors.Is(msg.err, context.Canceled) {
-			notice = "[*] Browser login cancelled."
+			notice = "Inicio de sesión cancelado."
 		}
 		m.cfgNotice = notice
 		m.homeNotice = notice

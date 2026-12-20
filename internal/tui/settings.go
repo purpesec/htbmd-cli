@@ -2,12 +2,14 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
 )
 
@@ -20,6 +22,7 @@ type settingsModel struct {
 	cfgLoginCh      chan loginEventMsg
 	cfgLoginCancel  context.CancelFunc
 	browserName     string
+	browserErr      error
 }
 
 func (m *Model) persistSettings(next config.Settings) bool {
@@ -200,8 +203,10 @@ func (m Model) renderConfig() string {
 	}
 	header := stHTB.Render("HTB2MD") + stDim.Render("  /  ") + stBold.Render("Configuración")
 	browser := m.browserName
-	if browser == "" {
-		browser = "Sin navegador compatible"
+	if errors.Is(m.browserErr, auth.ErrNoDisplay) {
+		browser = "Sin pantalla"
+	} else if browser == "" {
+		browser = "No disponible"
 	}
 	credential := func(value string) string {
 		if strings.TrimSpace(value) == "" {
@@ -213,7 +218,7 @@ func (m Model) renderConfig() string {
 		return clip(stHTB.Render("["+key+"] ")+stText.Render(cell(label, 17))+value, w-4)
 	}
 	rows := []string{
-		row("1", "Iniciar sesión", browser),
+		row("1", "SSO en navegador", browser),
 		row("2", "Cookie Academy", credential(m.settings.Cookies)),
 		row("9", "Clave de Labs", credential(m.settings.LabsToken)),
 		row("3", "Idioma", config.LangLabel(m.settings.Lang)),

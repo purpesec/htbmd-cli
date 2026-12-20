@@ -64,6 +64,8 @@ htbmd
 
 En la primera ejecución el menú destaca `[1]` para iniciar sesión. Para introducir la cookie manualmente, abre `[4] Configuración` y elige `[2]`. El token de Labs se edita con `[9]`.
 
+**SSH sin escritorio gráfico:** el navegador se abre en el equipo donde se ejecuta `htbmd`. En Linux sin `DISPLAY` ni `WAYLAND_DISPLAY`, `[1]` abre el acceso manual y `-login` indica que uses `-config`. Para usar SSO, ejecuta la aplicación en una sesión gráfica. El PDF puede seguir usando Chromium sin pantalla.
+
 La interfaz se adapta desde **40 columnas × 12 filas**. En terminales amplias, Inicio muestra el inventario local y el catálogo añade un panel de detalle. `›` indica la fila actual, `+` una selección y los corchetes la pestaña activa, incluso con `NO_COLOR=1`. El estado de las credenciales en Inicio indica si están configuradas; la sesión se comprueba al consultar HTB.
 
 En Academy puedes usar los números o hacer clic en las pestañas. En el catálogo, un clic selecciona una fila y un doble clic equivale a `Enter`. **Sobre el encabezado de un área, `Enter` exporta el área completa**, aunque haya filtros. Si has marcado módulos, la selección tiene prioridad.

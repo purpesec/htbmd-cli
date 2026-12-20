@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/purpesec/htbmd-cli/internal/academy"
+	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
 	"github.com/purpesec/htbmd-cli/internal/labs"
 	"github.com/purpesec/htbmd-cli/internal/markdown"
@@ -92,7 +93,10 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		homeNotice = "Acceso: [1] navegador o [4] credenciales"
 	}
 
-	bName, _ := markdown.FindChromiumBrowser()
+	bName, _, browserErr := auth.LoginBrowser()
+	if browserErr != nil && homeNotice != "" {
+		homeNotice = "Pulsa [1] para configurar el acceso."
+	}
 	m := Model{
 		writeupsModel: writeupsModel{
 			writeups: labs.LoadWriteups(),
@@ -120,6 +124,7 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		settingsModel: settingsModel{
 			cfgInput:    editorField(8192),
 			browserName: bName,
+			browserErr:  browserErr,
 		},
 		dashboardModel: dashboardModel{
 			statsContext: "academy",

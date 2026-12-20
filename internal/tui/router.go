@@ -36,8 +36,8 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 
 	case 2: // Paths
 		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.statusMsg = "Para ver rutas: Esc → [1] Iniciar sesión"
-			m.homeNotice = "Para ver rutas, pulsa [1] Iniciar sesión."
+			m.statusMsg = "Para ver rutas: Esc → [1] Acceso"
+			m.homeNotice = "Para ver rutas, configura el acceso [1]."
 			return m, nil
 		}
 		m.screen = viewPaths
@@ -55,7 +55,7 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 
 	case 4: // Progreso Academy
 		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.statusMsg = "Para ver progreso: Esc → [1] Iniciar sesión"
+			m.statusMsg = "Para ver progreso: Esc → [1] Acceso"
 			return m, nil
 		}
 		return m.startStats("academy")

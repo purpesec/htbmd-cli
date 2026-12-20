@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
 )
 
@@ -26,6 +28,18 @@ var homeMenuItems = []homeMenuItem{
 	{"3", "HTB Labs", "Máquinas, notas y progreso"},
 	{"4", "Configuración", "Cuenta y formato de exportación"},
 	{"0", "Salir", "Cerrar HTB2MD"},
+}
+
+func (m Model) homeItem(i int) homeMenuItem {
+	item := homeMenuItems[i]
+	if item.key == "1" && m.browserErr != nil {
+		item.title = "Acceso manual"
+		item.desc = "Sin navegador compatible"
+		if errors.Is(m.browserErr, auth.ErrNoDisplay) {
+			item.desc = "Sin sesión gráfica · Ajustes"
+		}
+	}
+	return item
 }
 
 func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -160,7 +174,8 @@ func (m Model) renderHome() string {
 	if l.details {
 		rows = append(rows, stDim.Render("  ACCESOS"), rule(inner))
 	}
-	for i, item := range homeMenuItems {
+	for i := range homeMenuItems {
+		item := m.homeItem(i)
 		label := "[" + item.key + "] " + item.title
 		desc := ""
 		if inner >= 54 {
@@ -190,7 +205,7 @@ func (m Model) renderHome() string {
 		panel := stBox.Width(sideW+2).Padding(0, 1).Render(strings.Join(info, "\n"))
 		menu = lipgloss.JoinHorizontal(lipgloss.Top, menu, " ", panel)
 	}
-	notice := stDim.Render(homeMenuItems[m.homeCursor].desc)
+	notice := stDim.Render(m.homeItem(m.homeCursor).desc)
 	footer := shortcuts(w, "↑↓ Mover", "Enter Abrir", "Esc Salir", "1–4 Acceso directo")
 	switch {
 	case m.cfgLoginRunning:

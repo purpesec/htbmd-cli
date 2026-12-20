@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,14 +48,34 @@ type Options struct {
 	OnStatus       func(status string)
 }
 
+var ErrNoDisplay = errors.New("browser login requires a graphical session (DISPLAY or WAYLAND_DISPLAY); use -config for manual access")
+
+// LoginBrowser checks the requirements for interactive login only. Headless
+// PDF rendering can still use Chromium. A custom launcher can provide a display.
+func LoginBrowser() (name, path string, err error) {
+	if runtime.GOOS == "linux" && strings.TrimSpace(os.Getenv("DISPLAY")) == "" &&
+		strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")) == "" &&
+		strings.TrimSpace(os.Getenv("HTB_BROWSER")) == "" {
+		return "", "", ErrNoDisplay
+	}
+	name, path = markdown.FindChromiumBrowser()
+	if path == "" {
+		return "", "", errors.New("no Chromium-based browser found; set HTB_BROWSER or use -config for manual access")
+	}
+	return name, path, nil
+}
+
 // BrowserLogin opens a visible Chromium-based browser (Brave/Edge/Chrome/Chromium)
 // pointed at HTB's unified login, waits for the user to sign in, captures the
 // verified HTB Academy session cookies, and then automatically visits HTB Labs
 // via the same SSO session to capture the HTB Labs API v4 Bearer token as well.
 func BrowserLogin(ctx context.Context, opts Options) (LoginResult, error) {
-	browserName, browserPath := markdown.FindChromiumBrowser()
-	if browserPath == "" {
-		return LoginResult{}, fmt.Errorf("no Chromium-based browser found (Brave, Edge, Chrome, Chromium). Set HTB_BROWSER or use Manual Cookie")
+	if err := ctx.Err(); err != nil {
+		return LoginResult{}, err
+	}
+	browserName, browserPath, err := LoginBrowser()
+	if err != nil {
+		return LoginResult{}, err
 	}
 
 	opts = applyDefaults(opts)
@@ -158,8 +179,11 @@ func waitForCDPTarget(ctx context.Context, port int, procDone <-chan error, time
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-procDone:
-			return "", fmt.Errorf("browser window was closed before login finished")
+		case err := <-procDone:
+			if err != nil {
+				return "", fmt.Errorf("browser failed to start: %w", err)
+			}
+			return "", errors.New("browser closed before login started")
 		default:
 		}
 
