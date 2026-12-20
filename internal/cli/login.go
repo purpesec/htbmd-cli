@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -22,6 +23,13 @@ func runBrowserLoginCLI(settings config.Settings) int {
 		},
 	})
 	if err != nil {
+		if errors.Is(err, auth.ErrNoDisplay) {
+			fmt.Fprintln(os.Stderr, "Sin sesión gráfica. Abre en tu navegador local:")
+			fmt.Fprintln(os.Stderr, "Academy:", auth.AcademyLoginURL)
+			fmt.Fprintln(os.Stderr, "Labs:", auth.LabsSettingsURL)
+			fmt.Fprintln(os.Stderr, "SSH no comparte la sesión del navegador. Usa -config en el servidor para completar el acceso manual.")
+			return 1
+		}
 		fmt.Fprintf(os.Stderr, "[!] Login failed: %v\n", err)
 		return 1
 	}

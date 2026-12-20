@@ -24,7 +24,8 @@ import (
 )
 
 const (
-	academyLoginURL = "https://academy.hackthebox.com/login"
+	AcademyLoginURL = "https://academy.hackthebox.com/login"
+	LabsSettingsURL = "https://app.hackthebox.com/profile/settings"
 	labsLoginURL    = "https://app.hackthebox.com/login"
 	labsHomeURL     = "https://app.hackthebox.com/home"
 )
@@ -108,7 +109,7 @@ func BrowserLogin(ctx context.Context, opts Options) (LoginResult, error) {
 		"--no-default-browser-check",
 		"--disable-default-apps",
 		"--window-size=1120,820",
-		academyLoginURL,
+		AcademyLoginURL,
 	}
 	cmd := exec.Command(browserPath, args...)
 	cmd.Stdout = io.Discard

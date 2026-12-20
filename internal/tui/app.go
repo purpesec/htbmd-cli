@@ -94,8 +94,8 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 	}
 
 	bName, _, browserErr := auth.LoginBrowser()
-	if browserErr != nil && homeNotice != "" {
-		homeNotice = "Pulsa [1] para configurar el acceso."
+	if browserErr != nil {
+		homeNotice = ""
 	}
 	m := Model{
 		writeupsModel: writeupsModel{

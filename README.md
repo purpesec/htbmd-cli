@@ -64,7 +64,7 @@ htbmd
 
 En la primera ejecución el menú destaca `[1]` para iniciar sesión. Para introducir la cookie manualmente, abre `[4] Configuración` y elige `[2]`. El token de Labs se edita con `[9]`.
 
-**SSH sin escritorio gráfico:** el navegador se abre en el equipo donde se ejecuta `htbmd`. En Linux sin `DISPLAY` ni `WAYLAND_DISPLAY`, `[1]` abre el acceso manual y `-login` indica que uses `-config`. Para usar SSO, ejecuta la aplicación en una sesión gráfica. El PDF puede seguir usando Chromium sin pantalla.
+**SSH sin escritorio gráfico:** selecciona `[1]` para ver la URL de [Academy](https://academy.hackthebox.com/login). Ábrela en el navegador de tu PC. La sesión del navegador no se comparte automáticamente por SSH: completa el acceso manual en el servidor con `[2]` para Academy y, si usas Labs, `[9]` para el token de [HTB Labs](https://app.hackthebox.com/profile/settings). Desde la CLI, `-login` muestra los enlaces y `-config` abre la configuración.
 
 La interfaz se adapta desde **40 columnas × 12 filas**. En terminales amplias, Inicio muestra el inventario local y el catálogo añade un panel de detalle. `›` indica la fila actual, `+` una selección y los corchetes la pestaña activa, incluso con `NO_COLOR=1`. El estado de las credenciales en Inicio indica si están configuradas; la sesión se comprueba al consultar HTB.
 

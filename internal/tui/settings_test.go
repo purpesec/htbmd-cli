@@ -28,8 +28,9 @@ func TestHeadlessLoginOpensManualSettings(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("HTB_BROWSER", "")
 	m := catalogueTestModel(t)
-	if !strings.Contains(m.View(), "Acceso manual") {
-		t.Fatal("home offers a browser login without a display")
+	const academyURL = "https://academy.hackthebox.com/login"
+	if !strings.Contains(m.View(), "Acceso manual") || !strings.Contains(m.View(), academyURL) {
+		t.Fatal("home should display the local browser URL")
 	}
 	for range 2 {
 		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
@@ -37,11 +38,15 @@ func TestHeadlessLoginOpensManualSettings(t *testing.T) {
 		if cmd != nil || m.cfgLoginRunning || m.screen != viewConfig || m.cfgEditingField != 0 {
 			t.Fatal("expected manual settings without starting SSO or editing a field")
 		}
-		for _, hint := range []string{"Sin pantalla", "[2] Cookie", "[9] Token"} {
+		for _, hint := range []string{"Sin pantalla", "[2] Cookie", "[9] Token", academyURL, "https://app.hackthebox.com/profile/settings"} {
 			if !strings.Contains(m.View(), hint) {
 				t.Fatalf("missing %q in %s", hint, m.View())
 			}
 		}
+	}
+	small, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	if !strings.Contains(small.View(), academyURL) {
+		t.Fatal("the login URL must remain copyable on a small terminal")
 	}
 }
 

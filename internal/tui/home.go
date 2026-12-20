@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -34,10 +33,7 @@ func (m Model) homeItem(i int) homeMenuItem {
 	item := homeMenuItems[i]
 	if item.key == "1" && m.browserErr != nil {
 		item.title = "Acceso manual"
-		item.desc = "Sin navegador compatible"
-		if errors.Is(m.browserErr, auth.ErrNoDisplay) {
-			item.desc = "Sin sesión gráfica · Ajustes"
-		}
+		item.desc = "Abrir enlace en tu navegador"
 	}
 	return item
 }
@@ -213,6 +209,8 @@ func (m Model) renderHome() string {
 		footer = shortcuts(w, "Esc Cancelar") + stDim.Render("   Continúa en el navegador")
 	case m.homeNotice != "":
 		notice = stYellow.Render(m.homeNotice)
+	case m.browserErr != nil && m.homeCursor == 0:
+		notice = loginLink("Abre en tu navegador local: ", auth.AcademyLoginURL, w)
 	case m.latestVersion != "":
 		notice = stCyan.Render("Nueva versión v"+m.latestVersion) + stDim.Render("  ·  npm i -g htb2md@latest")
 	case w >= 58:

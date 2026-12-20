@@ -4,11 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/service"
 )
+
+// Keep the URL intact so a terminal can detect it or the user can copy it.
+func loginLink(label, url string, width int) string {
+	if lipgloss.Width(label)+len(url) > width {
+		label = ""
+	}
+	return stDim.Render(label) + stCyan.Underline(true).Render(url)
+}
+
+func manualLoginHeader(width, height int) string {
+	if height < 15 {
+		return loginLink("Navegador local: ", auth.AcademyLoginURL, width)
+	}
+	lines := []string{
+		stHTB.Render("Abre en tu navegador local"),
+		loginLink("Academy  ", auth.AcademyLoginURL, width),
+	}
+	if width >= len(auth.LabsSettingsURL) {
+		lines = append(lines, loginLink("Labs     ", auth.LabsSettingsURL, width))
+	}
+	lines = append(lines, stDim.Render("SSH no comparte la sesión del navegador."))
+	return strings.Join(lines, "\n")
+}
 
 func waitLoginEventCmd(ch <-chan loginEventMsg) tea.Cmd {
 	return func() tea.Msg {
