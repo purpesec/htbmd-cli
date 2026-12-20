@@ -237,23 +237,18 @@ func (m Model) renderConfig() string {
 		field := stBoxHTB.Width(w-2).Padding(0, 1).Render(stBold.Render(labels[m.cfgEditingField]) + "\n" + clip(m.cfgInput.View(), w-4))
 		return strings.Join([]string{header, "", field, notice, shortcuts(w, "Enter Guardar", "Esc Cancelar")}, "\n")
 	}
-	available := m.height
-	if m.browserErr != nil {
-		header = manualLoginHeader(w, m.height)
-		available -= strings.Count(header, "\n")
-	}
 	footer := shortcuts(w, "1–9 Editar", "Esc Volver", "Ctrl+C Salir")
 	if m.cfgLoginRunning {
 		notice = clip(m.spin.View()+" "+m.cfgLoginStatus, w)
 		footer = shortcuts(w, "Esc Cancelar")
 	}
 	body := strings.Join(rows, "\n")
-	if available >= 18 {
+	if m.height >= 18 {
 		group := func(label string, items []string) string {
 			return stBox.Width(w-2).Padding(0, 1).Render(stCyan.Bold(true).Render(label) + "\n" + strings.Join(items, "\n"))
 		}
 		body = group("Acceso", rows[:3]) + "\n" + group("Exportación", rows[3:])
-	} else if available >= 14 {
+	} else if m.height >= 14 {
 		body = stBox.Width(w-2).Padding(0, 1).Render(body)
 	}
 	return strings.Join([]string{header, body, notice, footer}, "\n")

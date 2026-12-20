@@ -50,6 +50,7 @@ type Options struct {
 }
 
 var ErrNoDisplay = errors.New("browser login requires a graphical session (DISPLAY or WAYLAND_DISPLAY); use -config for manual access")
+var ErrBrowserStartup = errors.New("could not start the login browser")
 
 // LoginBrowser checks the requirements for interactive login only. Headless
 // PDF rendering can still use Chromium. A custom launcher can provide a display.
@@ -61,7 +62,7 @@ func LoginBrowser() (name, path string, err error) {
 	}
 	name, path = markdown.FindChromiumBrowser()
 	if path == "" {
-		return "", "", errors.New("no Chromium-based browser found; set HTB_BROWSER or use -config for manual access")
+		return "", "", fmt.Errorf("%w: no Chromium-based browser found; set HTB_BROWSER or use -config for manual access", ErrBrowserStartup)
 	}
 	return name, path, nil
 }
@@ -115,7 +116,7 @@ func BrowserLogin(ctx context.Context, opts Options) (LoginResult, error) {
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
-		return LoginResult{}, fmt.Errorf("could not launch %s: %w", browserName, err)
+		return LoginResult{}, fmt.Errorf("%w (%s): %w", ErrBrowserStartup, browserName, err)
 	}
 
 	procDone := make(chan error, 1)
@@ -130,7 +131,10 @@ func BrowserLogin(ctx context.Context, opts Options) (LoginResult, error) {
 
 	wsURL, err := waitForCDPTarget(ctx, port, procDone, 18*time.Second)
 	if err != nil {
-		return LoginResult{}, err
+		if ctx.Err() != nil {
+			return LoginResult{}, ctx.Err()
+		}
+		return LoginResult{}, fmt.Errorf("%w: %w", ErrBrowserStartup, err)
 	}
 
 	res, err := runCDPLogin(ctx, wsURL, fmt.Sprintf("http://127.0.0.1:%d", port), procDone, opts)

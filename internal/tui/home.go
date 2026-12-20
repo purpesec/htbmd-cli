@@ -13,6 +13,7 @@ import (
 type homeModel struct {
 	homeCursor    int
 	homeNotice    string
+	loginFallback bool
 	areaCursor    int
 	latestVersion string
 }
@@ -27,15 +28,6 @@ var homeMenuItems = []homeMenuItem{
 	{"3", "HTB Labs", "Máquinas, notas y progreso"},
 	{"4", "Configuración", "Cuenta y formato de exportación"},
 	{"0", "Salir", "Cerrar HTB2MD"},
-}
-
-func (m Model) homeItem(i int) homeMenuItem {
-	item := homeMenuItems[i]
-	if item.key == "1" && m.browserErr != nil {
-		item.title = "Acceso manual"
-		item.desc = "Abrir enlace en tu navegador"
-	}
-	return item
 }
 
 func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -74,6 +66,7 @@ func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
 	m.homeNotice = ""
+	m.loginFallback = false
 	m.returnScreen = viewHome
 	switch homeMenuItems[idx].key {
 	case "1":
@@ -170,8 +163,7 @@ func (m Model) renderHome() string {
 	if l.details {
 		rows = append(rows, stDim.Render("  ACCESOS"), rule(inner))
 	}
-	for i := range homeMenuItems {
-		item := m.homeItem(i)
+	for i, item := range homeMenuItems {
 		label := "[" + item.key + "] " + item.title
 		desc := ""
 		if inner >= 54 {
@@ -201,22 +193,28 @@ func (m Model) renderHome() string {
 		panel := stBox.Width(sideW+2).Padding(0, 1).Render(strings.Join(info, "\n"))
 		menu = lipgloss.JoinHorizontal(lipgloss.Top, menu, " ", panel)
 	}
-	notice := stDim.Render(m.homeItem(m.homeCursor).desc)
+	lines = append(lines, menu)
+	notice := stDim.Render(homeMenuItems[m.homeCursor].desc)
 	footer := shortcuts(w, "↑↓ Mover", "Enter Abrir", "Esc Salir", "1–4 Acceso directo")
 	switch {
 	case m.cfgLoginRunning:
 		notice = m.spin.View() + " " + stText.Render(m.cfgLoginStatus)
 		footer = shortcuts(w, "Esc Cancelar") + stDim.Render("   Continúa en el navegador")
+	case m.loginFallback:
+		hint := "No se pudo abrir el navegador. Abre este enlace en tu PC:"
+		if w < lipgloss.Width(hint) {
+			hint = "Sin navegador. Abre el enlace en tu PC:"
+		}
+		lines = append(lines, stYellow.Render(hint))
+		notice = stCyan.Underline(true).Render(auth.AcademyLoginURL)
 	case m.homeNotice != "":
 		notice = stYellow.Render(m.homeNotice)
-	case m.browserErr != nil && m.homeCursor == 0:
-		notice = loginLink("Abre en tu navegador local: ", auth.AcademyLoginURL, w)
 	case m.latestVersion != "":
 		notice = stCyan.Render("Nueva versión v"+m.latestVersion) + stDim.Render("  ·  npm i -g htb2md@latest")
 	case w >= 58:
 		notice = ""
 	}
-	lines = append(lines, menu, clip(notice, w), clip(footer, w))
+	lines = append(lines, clip(notice, w), clip(footer, w))
 	return strings.Repeat("\n", l.top) + lipgloss.NewStyle().PaddingLeft(l.left).Render(strings.Join(lines, "\n"))
 }
 

@@ -4,35 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
-// Keep the URL intact so a terminal can detect it or the user can copy it.
-func loginLink(label, url string, width int) string {
-	if lipgloss.Width(label)+len(url) > width {
-		label = ""
+func (m *Model) showLoginLink() {
+	if m.screen == viewHome {
+		m.loginFallback = true
+	} else {
+		m.cfgNotice = auth.AcademyLoginURL
 	}
-	return stDim.Render(label) + stCyan.Underline(true).Render(url)
-}
-
-func manualLoginHeader(width, height int) string {
-	if height < 15 {
-		return loginLink("Navegador local: ", auth.AcademyLoginURL, width)
-	}
-	lines := []string{
-		stHTB.Render("Abre en tu navegador local"),
-		loginLink("Academy  ", auth.AcademyLoginURL, width),
-	}
-	if width >= len(auth.LabsSettingsURL) {
-		lines = append(lines, loginLink("Labs     ", auth.LabsSettingsURL, width))
-	}
-	lines = append(lines, stDim.Render("SSH no comparte la sesión del navegador."))
-	return strings.Join(lines, "\n")
 }
 
 func waitLoginEventCmd(ch <-chan loginEventMsg) tea.Cmd {
@@ -47,11 +30,7 @@ func waitLoginEventCmd(ch <-chan loginEventMsg) tea.Cmd {
 
 func (m *Model) startBrowserLogin() tea.Cmd {
 	if m.browserErr != nil {
-		if m.screen == viewHome {
-			m.screen = viewConfig
-			m.cfgEditingField = 0
-		}
-		m.cfgNotice = "Acceso: [2] Cookie · [9] Token de Labs"
+		m.showLoginLink()
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -98,6 +77,9 @@ func (m Model) applyLogin(msg loginEventMsg) (tea.Model, tea.Cmd) {
 		notice := "[!] " + msg.err.Error()
 		if errors.Is(msg.err, context.Canceled) {
 			notice = "Inicio de sesión cancelado."
+		} else if errors.Is(msg.err, auth.ErrBrowserStartup) || errors.Is(msg.err, auth.ErrNoDisplay) {
+			m.showLoginLink()
+			return m, nil
 		}
 		m.cfgNotice = notice
 		m.homeNotice = notice

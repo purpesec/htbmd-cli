@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"os"
 	"runtime"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
 )
 
@@ -20,7 +23,7 @@ func newTestSettingsModel(t *testing.T) Model {
 	return newModel(config.Defaults(), true, false)
 }
 
-func TestHeadlessLoginOpensManualSettings(t *testing.T) {
+func TestHeadlessLoginShowsLinkBelowHomeMenu(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux display environment")
 	}
@@ -28,25 +31,39 @@ func TestHeadlessLoginOpensManualSettings(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("HTB_BROWSER", "")
 	m := catalogueTestModel(t)
-	const academyURL = "https://academy.hackthebox.com/login"
-	if !strings.Contains(m.View(), "Acceso manual") || !strings.Contains(m.View(), academyURL) {
-		t.Fatal("home should display the local browser URL")
+	if strings.Contains(m.View(), auth.AcademyLoginURL) {
+		t.Fatal("link shown before login was requested")
 	}
-	for range 2 {
-		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+	for _, key := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("1")}, {Type: tea.KeyEnter}} {
+		next, cmd := m.Update(key)
 		m = next.(Model)
-		if cmd != nil || m.cfgLoginRunning || m.screen != viewConfig || m.cfgEditingField != 0 {
-			t.Fatal("expected manual settings without starting SSO or editing a field")
+		if cmd != nil || m.cfgLoginRunning || m.screen != viewHome {
+			t.Fatal("login should stay on home without launching SSO")
 		}
-		for _, hint := range []string{"Sin pantalla", "[2] Cookie", "[9] Token", academyURL, "https://app.hackthebox.com/profile/settings"} {
-			if !strings.Contains(m.View(), hint) {
-				t.Fatalf("missing %q in %s", hint, m.View())
-			}
+		out := m.View()
+		_, below, found := strings.Cut(out, "[0] Salir")
+		if !found || !strings.Contains(below, "en tu PC") || !strings.Contains(below, auth.AcademyLoginURL) {
+			t.Fatalf("missing fallback below the menu:\n%s", out)
 		}
 	}
 	small, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
-	if !strings.Contains(small.View(), academyURL) {
-		t.Fatal("the login URL must remain copyable on a small terminal")
+	if out := small.View(); !strings.Contains(out, auth.AcademyLoginURL) || lipgloss.Width(out) > 40 || lipgloss.Height(out) > 12 {
+		t.Fatalf("fallback does not fit 40×12:\n%s", out)
+	}
+	settings, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("4")})
+	if settings.(Model).screen != viewConfig || strings.Contains(settings.View(), auth.AcademyLoginURL) {
+		t.Fatal("settings should open separately, without the login banner")
+	}
+}
+
+func TestBrowserStartupFailureButNotCancellationShowsLink(t *testing.T) {
+	m := catalogueTestModel(t)
+	m.cfgLoginRunning = true
+	for _, err := range []error{auth.ErrBrowserStartup, context.Canceled} {
+		next, _ := m.Update(loginEventMsg{done: true, err: err})
+		if next.(Model).screen != viewHome || strings.Contains(next.View(), auth.AcademyLoginURL) != (err == auth.ErrBrowserStartup) {
+			t.Fatalf("incorrect fallback for %v:\n%s", err, next.View())
+		}
 	}
 }
 
