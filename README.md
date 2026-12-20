@@ -75,7 +75,7 @@ En la primera ejecución el menú destaca `[1]` para iniciar sesión. Para intro
 | `Ctrl-G` | Alternar vista agrupada por área / lista plana |
 | `Ctrl-F` | Alternar filtros de estado: disponibles, pendientes, en curso, favoritos y locales |
 | `Ctrl-R` | Recargar catálogo desde HTB Academy |
-| `Esc` / `Ctrl-C` | Volver / salir |
+| `Esc` / `Ctrl-C` | Volver / salir. Durante una descarga, `Esc` cancela el lote y `Ctrl-C` cancela y sale. |
 
 ### Modo CLI directo
 
@@ -139,6 +139,8 @@ HTB_WORKERS=3
 ### Integridad de las exportaciones
 
 - La primera descarga conserva el nombre habitual. Otros idiomas del mismo módulo usan el sufijo `-<id>-<idioma>` y sus propias imágenes.
+- La CLI y la TUI omiten por defecto las exportaciones completas, incluso al elegir un solo módulo. Para volver a descargar usa `htbmd -skip_existing=false` (TUI) o `htbmd -m 19 -skip_existing=false` (CLI).
+- Si cancelas o caduca la sesión, se detiene la cola y se conservan los archivos guardados. La CLI devuelve `130` al interrumpir una descarga con `Ctrl-C`.
 - Si faltan textos o no se pueden guardar las imágenes solicitadas, la exportación informa del fallo. `-pdf=true` exige un PDF en la CLI; si el PDF solo está activado por configuración, un fallo del conversor genera un aviso.
 - El índice generado para Obsidian se llama `HTB-Academy-INDEX.md`. Solo incluye documentos de Academy identificados por su cabecera y nunca sustituye un `INDEX.md` personal.
 
@@ -150,11 +152,16 @@ HTB_WORKERS=3
 htbmd-cli/
 ├── cmd/htbmd/          # Punto de entrada del binario único
 ├── internal/
-│   ├── academy/        # Cliente API v2/v3, catálogo, LetsDefend, paths y exportador
+│   ├── academy/        # Cliente API v2/v3, catálogo, búsqueda, paths y exportación individual
+│   ├── auth/           # Inicio de sesión en navegador
+│   ├── cli/            # Argumentos, comandos y códigos de salida
 │   ├── config/         # Lectura/escritura .env y normalización de cookies/JSON
+│   ├── export/         # Planificación de lotes, concurrencia, cancelación y eventos
 │   ├── labs/           # Cliente HTB Labs API v4 (Bearer token)
 │   ├── markdown/       # Limpieza Markdown, imágenes paralelas/Base64 y PDF multiplataforma
-│   └── tui/            # TUI nativa Bubble Tea + dashboard y tabla de descarga CLI
+│   ├── service/        # Catálogo, sesión y progreso compartidos por CLI y TUI
+│   ├── storage/        # Escritura atómica de documentos, configuración y cachés
+│   └── tui/            # Pantallas Bubble Tea, navegación y presentación en terminal
 ├── npm/                # Paquete npm `htbmd` + script de empaquetado por plataforma
 ├── .goreleaser.yaml    # Compilación cruzada (Linux/Windows/macOS × amd64/arm64)
 └── .github/workflows/  # CI y publicación automática en GitHub Releases + npm
