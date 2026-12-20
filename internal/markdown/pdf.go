@@ -254,7 +254,7 @@ func ConvertToPDFContext(ctx context.Context, title, markdownContent, targetDir,
 			"--disable-gpu",
 			"--user-data-dir=" + filepath.Join(workDir, "profile"),
 			"--print-to-pdf=" + absPDF,
-			"--print-to-pdf-no-header",
+			"--no-pdf-header-footer",
 		}
 		if runtime.GOOS != "windows" {
 			args = append(args, "--disable-dev-shm-usage")

@@ -9,6 +9,7 @@ import (
 
 var (
 	reOrderedList = regexp.MustCompile(`^\d+\.\s+(.*)$`)
+	reSetext      = regexp.MustCompile(`^(=+|-+)$`)
 	reTableSep    = regexp.MustCompile(`^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$`)
 	reInlineCode  = regexp.MustCompile("`([^`\n]+)`")
 	reImage       = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)\)`)
@@ -90,7 +91,18 @@ func ToHTML(md string) string {
 			closeBlockquote()
 			continue
 		}
-		if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+		// A solid underline directly below a paragraph makes it a heading.
+		// A blank line flushes the paragraph, leaving a standalone rule.
+		if len(paraBuf) > 0 && reSetext.MatchString(trimmed) {
+			level := 2
+			if trimmed[0] == '=' {
+				level = 1
+			}
+			fmt.Fprintf(&b, "<h%d>%s</h%d>\n", level, renderInlineMarkdown(strings.Join(paraBuf, " ")), level)
+			paraBuf = nil
+			continue
+		}
+		if isThematicBreak(trimmed) {
 			flushPara()
 			closeLists()
 			closeBlockquote()
@@ -182,6 +194,23 @@ func ToHTML(md string) string {
 	closeLists()
 	closeBlockquote()
 	return b.String()
+}
+
+func isThematicBreak(line string) bool {
+	if len(line) < 3 || (line[0] != '-' && line[0] != '*' && line[0] != '_') {
+		return false
+	}
+	count := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case line[0]:
+			count++
+		case ' ', '\t':
+		default:
+			return false
+		}
+	}
+	return count >= 3
 }
 
 func parseHeading(trimmed string) (int, string, bool) {

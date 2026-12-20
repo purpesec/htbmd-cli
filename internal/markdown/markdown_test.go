@@ -48,6 +48,23 @@ func TestInlineCodeInsideLink(t *testing.T) {
 	}
 }
 
+func TestHTMLUnderlinesAndThematicBreaks(t *testing.T) {
+	md := "Título\r\n======\r\n\r\nSección `A`\r\n-----\r\n\r\nTexto\r\n\r\n-----\r\n- - -\r\n****\r\n_\t_ _"
+	want := "<h1>Título</h1>\n<h2>Sección <code>A</code></h2>\n<p>Texto</p>\n" + strings.Repeat("<hr>\n", 4)
+	if got := ToHTML(md); got != want {
+		t.Fatalf("unexpected heading or rule:\n%s", got)
+	}
+}
+
+func TestHTMLKeepsLiteralDashes(t *testing.T) {
+	md := "```text\nSalida\n-----\n```\n\n`-----` y ----- en texto\n\n- elemento\n\n--\n\n-*-"
+	want := "<pre><code class=\"language-text\">Salida\n-----</code></pre>\n" +
+		"<p><code>-----</code> y ----- en texto</p>\n<ul>\n<li>elemento</li>\n</ul>\n<p>--</p>\n<p>-*-</p>\n"
+	if got := ToHTML(md); got != want {
+		t.Fatalf("literal dashes were changed:\n%s", got)
+	}
+}
+
 func TestSafeImageExtensionAndFencedProtection(t *testing.T) {
 	if ext := SafeImageExtension("https://cdn.example/img.png?token=abc#frag"); ext != ".png" {
 		t.Fatalf("got ext %q, want .png", ext)
