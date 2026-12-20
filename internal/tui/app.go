@@ -89,7 +89,7 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		initialScreen = viewConfig
 	} else if settings.Cookies == "" && !forcePublic {
 		homeCur = 0 // Highlight [1] Iniciar sesion HTB (SSO) on first run
-		homeNotice = "[*] Primera vez: elige [1] Iniciar sesion HTB (SSO) o [4] Configuracion (.env)"
+		homeNotice = "Acceso: [1] navegador o [4] credenciales"
 	}
 
 	bName, _ := markdown.FindChromiumBrowser()

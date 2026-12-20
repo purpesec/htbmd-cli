@@ -13,6 +13,7 @@ import (
 
 type pathsModel struct {
 	pathsLoading     bool
+	pathError        string
 	allPaths         []academy.PathSummary
 	filteredPath     []academy.PathSummary
 	pathCursor       int
@@ -193,8 +194,9 @@ func (m Model) applyPaths(msg pathsLoadedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.pathsLoading = false
+	m.pathError = ""
 	if msg.err != nil {
-		m.errMsg = msg.err.Error()
+		m.pathError = msg.err.Error()
 		return m, nil
 	}
 	m.allPaths = msg.paths
@@ -203,36 +205,30 @@ func (m Model) applyPaths(msg pathsLoadedMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) renderPaths() string {
-	w := max(72, m.width-4)
-	innerW := w - 2
+	innerW := max(1, m.width-2)
 	vh := m.listViewportHeight()
 
-	fltLabel := "ALL"
+	fltLabel := "Todas"
 	switch m.pathFilterType {
 	case "job_role":
-		fltLabel = "JOB ROLES"
+		fltLabel = "Profesionales"
 	case "skill":
-		fltLabel = "SKILL PATHS"
+		fltLabel = "Habilidades"
 	}
-	diffPill := stDim.Render("[d:ALL]")
+	diffPill := ""
 	if m.pathDiff != "" {
-		diffPill = difficultyStyled(m.pathDiff)
+		diffPill = " · " + m.pathDiff
 	}
-	header := m.renderDownloadSubnav(2, "  "+stCyan.Render("[f:"+fltLabel+"]")+" "+diffPill+" "+
-		stDim.Render(fmt.Sprintf("(%d paths)", len(m.filteredPath))))
+	header := m.renderDownloadSubnav(2, stCyan.Render(fmt.Sprintf("%d rutas", len(m.filteredPath))))
 
 	if m.pathsLoading {
-		return header + "\n\n  " + m.spin.View() + " Cargando Paths de HTB Academy..."
+		return header + "\n\n  " + m.spin.View() + " Cargando rutas…"
 	}
-
-	searchLine := m.pathSearch.View()
-	if !m.pathSearchActive {
-		if q := strings.TrimSpace(m.pathSearch.Value()); q != "" {
-			searchLine = stHTB.Render("[/]") + " " + stBold.Render(q) + "  " + stDim.Render("(Esc: limpiar · /: editar)")
-		} else {
-			searchLine = stDim.Render("[/] Pulsa '/' para buscar por nombre, cert (CJCA, CDSA, CPTS) o dificultad...")
-		}
+	if m.pathError != "" {
+		return strings.Join([]string{header, "", stRed.Render("No se pudieron cargar las rutas."), clip(m.pathError, m.width),
+			shortcuts(m.width, "2 Reintentar", "Esc Volver")}, "\n")
 	}
+	search := searchLine(m.pathSearch, m.pathSearchActive, "Buscar ruta o certificación", fltLabel+diffPill, innerW-2)
 
 	// Budget exact column widths so "(20 mods)" NEVER clips on the right edge:
 	// ptr(1)+star(1)+sp(1)+type(3)+sp(1)+cert(6)+sp(1)+diff(6)+sp(1)+title(titleMax)+sp(1)+bar(10)+sp(1)+pct(6)+sp(1)+mods(7) = 47 + titleMax
@@ -243,11 +239,14 @@ func (m Model) renderPaths() string {
 	}
 	titleMax := max(18, innerW-fixedW)
 
-	colHdr := fmt.Sprintf("   %-3s %-6s %-6s %-*s", "TYP", "CERT", "LEVEL", titleMax, "PATH")
+	colHdr := fmt.Sprintf("   %-3s %-6s %-6s %-*s", "TIP", "CERT", "NIVEL", titleMax, "RUTA")
 	if showBar {
-		colHdr += fmt.Sprintf(" %-10s %6s %7s", "PROGRESS", "DONE", "MODULES")
+		colHdr += fmt.Sprintf(" %-10s %6s %7s", "PROGRESO", "%", "MÓDULOS")
 	} else {
-		colHdr += fmt.Sprintf(" %6s %7s", "DONE", "MODULES")
+		colHdr += fmt.Sprintf(" %6s %7s", "%", "MÓDULOS")
+	}
+	if innerW < 55 {
+		colHdr = edges("   Ruta", "Avance   Módulos", innerW-1)
 	}
 
 	var lines []string
@@ -264,24 +263,31 @@ func (m Model) renderPaths() string {
 		}
 		certPlain := "      "
 		if pt.CertAcronym != "" {
-			certPlain = fmt.Sprintf("[%-4s]", Truncate(pt.CertAcronym, 4))
+			certPlain = "[" + cell(pt.CertAcronym, 4) + "]"
 		}
 		diffPlain := difficultyPlain(pt.Difficulty)
-		titlePad := fmt.Sprintf("%-*s", titleMax, Truncate(pt.Title, titleMax))
+		titlePad := cell(pt.Title, titleMax)
 		pctTxt := fmt.Sprintf("%5.1f%%", pt.Progress)
 		modsTxt := fmt.Sprintf("%2d mods", pt.ModulesCount)
 		barTxt := ProgressBar(pt.Progress, 8)
 
-		if i == m.pathCursor {
+		if innerW < 55 {
+			entry := edges(star+" "+pt.Title, pctTxt+"  "+modsTxt, innerW-2)
+			if i == m.pathCursor {
+				lines = append(lines, stRowSel.Render("›"+entry+" "))
+			} else {
+				lines = append(lines, " "+entry)
+			}
+		} else if i == m.pathCursor {
 			var plain string
 			if showBar {
-				plain = fmt.Sprintf(">%s %s %s %s %s %s %s %s",
+				plain = fmt.Sprintf("›%s %s %s %s %s %s %s %s",
 					star, ptype, certPlain, diffPlain, titlePad, barTxt, pctTxt, modsTxt)
 			} else {
-				plain = fmt.Sprintf(">%s %s %s %s %s %s %s",
+				plain = fmt.Sprintf("›%s %s %s %s %s %s %s",
 					star, ptype, certPlain, diffPlain, titlePad, pctTxt, modsTxt)
 			}
-			lines = append(lines, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
+			lines = append(lines, stRowSel.Render(cell(plain, innerW)))
 		} else {
 			starStyled := stDim.Render(star)
 			if pt.Enrolled {
@@ -315,21 +321,27 @@ func (m Model) renderPaths() string {
 					stText.Render(titlePad), pctStyled, stDim.Render(modsTxt)))
 			}
 		}
+		lines[len(lines)-1] = clip(lines[len(lines)-1], innerW)
+	}
+	if len(m.filteredPath) == 0 {
+		lines = append(lines, stYellow.Render(" Sin rutas con estos filtros."))
 	}
 	for len(lines) < vh {
 		lines = append(lines, "")
 	}
 
-	box := stBox.Width(w).Render(strings.Join([]string{
-		searchLine,
-		stDim.Render(strings.Repeat("-", innerW)),
-		stDim.Render(Truncate(colHdr, innerW)),
+	box := stBox.Width(innerW).Render(strings.Join([]string{
+		" " + search,
+		rule(innerW),
+		stDim.Render(clip(colHdr, innerW)),
 		strings.Join(lines, "\n"),
 	}, "\n"))
 
-	footer := stDim.Render("[1/2/3/4] Modulos/Paths/Areas/Progreso  [/] Buscar  [d] Dificultad  [f] Tipo  [w] Web  [Esc] Menu")
+	footer := shortcuts(m.width, "Enter Exportar ruta", "Esc Volver", "w Web")
+	filters := shortcuts(m.width, "/ Buscar", "d Nivel", "f Tipo", "↑↓ Mover")
 	if m.pathSearchActive {
-		footer = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
+		footer = shortcuts(m.width, "Enter Fijar", "Esc Limpiar", "↑↓ Mover")
+		filters = ""
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, header, box, footer)
+	return lipgloss.JoinVertical(lipgloss.Left, header, box, footer, filters)
 }

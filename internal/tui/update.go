@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/purpesec/htbmd-cli/internal/config"
 	"github.com/purpesec/htbmd-cli/internal/labs"
@@ -14,17 +15,30 @@ import (
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
+		m.width = max(1, msg.Width)
+		m.height = max(1, msg.Height)
+		m.lastClickIdx = -1
+		resize := func(field *textinput.Model, width int) {
+			field.Width = max(1, width)
+			field.SetCursor(field.Position())
+		}
+		resize(&m.searchInput, m.browserListWidth()-5)
+		resize(&m.pathSearch, m.width-7)
+		resize(&m.cfgInput, min(m.width, 92)-7)
+		resize(&m.labsSearch, m.labsMachinesListWidth()-4)
+		resize(&m.wuSearch, m.width-10)
+		resize(&m.wuInput, m.width-10)
 		if m.screen == viewLabsAutomation {
 			m.updateAutomationContent()
 		}
 		if m.statsReady {
-			m.statsView.Width = max(40, msg.Width-4)
-			m.statsView.Height = max(10, msg.Height-7)
+			m.resizeStats(m.width, m.height)
 		}
 		m.clampBrowserScroll()
 		m.clampPathScroll()
+		m.clampLabsScroll()
+		m.wuScroll = visibleOffset(m.wuScroll, m.wuCursor, m.labsListHeight())
+		m.dlScroll = min(m.dlScroll, max(0, len(m.dlRows)-downloadRows(m.height)))
 		return m, nil
 
 	case spinner.TickMsg:
@@ -169,9 +183,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dlEventMsg:
 		return m.applyDownload(msg)
 	case tea.MouseMsg:
+		if m.tooSmall() {
+			return m, nil
+		}
 		return m.handleMouse(msg)
 
 	case tea.KeyMsg:
+		if m.tooSmall() && msg.Type != tea.KeyCtrlC && msg.Type != tea.KeyEsc {
+			return m, nil
+		}
 		switch m.screen {
 		case viewHome:
 			return m.updateHomeKey(msg)

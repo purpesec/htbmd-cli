@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/purpesec/htbmd-cli/internal/academy"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/purpesec/htbmd-cli/internal/config"
 )
 
@@ -17,267 +17,201 @@ type homeModel struct {
 }
 
 type homeMenuItem struct {
-	key   string
-	title string
-	desc  string
+	key, title, desc string
 }
 
 var homeMenuItems = []homeMenuItem{
-	{"1", "Iniciar sesion HTB (SSO)", "Login en navegador -> Academy + Labs"},
-	{"2", "HTB Academy", "Modulos, Paths, Areas y Progreso"},
-	{"3", "HTB Labs", "Starting Point, Maquinas, VPN y Writeups"},
-	{"4", "Configuracion (.env)", "Cookie manual, idioma, PDF, workers"},
-	{"0", "Salir", "Cerrar htb2md"},
+	{"1", "Iniciar sesión", "Conectar desde el navegador"},
+	{"2", "HTB Academy", "Módulos, rutas y progreso"},
+	{"3", "HTB Labs", "Máquinas, notas y progreso"},
+	{"4", "Configuración", "Cuenta y formato de exportación"},
+	{"0", "Salir", "Cerrar HTB2MD"},
 }
 
-var bulkAreaOrder = []string{"Offensive", "Defensive", "General", "Purple", "LetsDefend", "ALL"}
-
 func (m Model) updateHomeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := strings.ToLower(msg.String())
 	if m.cfgLoginRunning {
-		switch strings.ToLower(msg.String()) {
-		case "ctrl+c":
+		if key == "ctrl+c" || key == "esc" {
 			if m.cfgLoginCancel != nil {
 				m.cfgLoginCancel()
 			}
-			return m, tea.Quit
-		case "esc":
-			if m.cfgLoginCancel != nil {
-				m.cfgLoginCancel()
+			if key == "ctrl+c" {
+				return m, tea.Quit
 			}
-			m.cfgLoginStatus = "Cancelando login en navegador..."
-			return m, nil
+			m.cfgLoginStatus = "Cancelando inicio de sesión…"
 		}
 		return m, nil
 	}
-
-	switch strings.ToLower(msg.String()) {
+	switch key {
 	case "ctrl+c", "q", "esc":
 		return m, tea.Quit
 	case "up", "k":
-		if m.homeCursor > 0 {
-			m.homeCursor--
-		} else {
-			m.homeCursor = len(homeMenuItems) - 1
-		}
-		return m, nil
+		m.homeCursor = (m.homeCursor + len(homeMenuItems) - 1) % len(homeMenuItems)
 	case "down", "j":
 		m.homeCursor = (m.homeCursor + 1) % len(homeMenuItems)
-		return m, nil
 	case "enter", " ":
 		return m.executeHomeChoice(m.homeCursor)
-	case "1":
-		m.homeCursor = 0
-		return m.executeHomeChoice(0)
-	case "2":
-		m.homeCursor = 1
-		return m.executeHomeChoice(1)
-	case "3":
-		m.homeCursor = 2
-		return m.executeHomeChoice(2)
-	case "4":
-		m.homeCursor = 3
-		return m.executeHomeChoice(3)
-	case "0":
-		return m, tea.Quit
+	default:
+		for i, item := range homeMenuItems {
+			if item.key == key {
+				m.homeCursor = i
+				return m.executeHomeChoice(i)
+			}
+		}
 	}
 	return m, nil
 }
 
 func (m Model) executeHomeChoice(idx int) (tea.Model, tea.Cmd) {
 	m.homeNotice = ""
-	switch idx {
-	case 0: // [1] Iniciar sesion HTB (SSO)
+	m.returnScreen = viewHome
+	switch homeMenuItems[idx].key {
+	case "1":
 		cmd := m.startBrowserLogin()
 		return m, cmd
-
-	case 1: // [2] HTB Academy
-		m.returnScreen = viewHome
+	case "2":
 		return m.switchDownloadTab(1)
-
-	case 2: // [3] HTB Labs
-		m.returnScreen = viewHome
+	case "3":
 		return m.switchLabsTab(1)
-
-	case 3: // [4] Configuracion (.env)
-		m.returnScreen = viewHome
+	case "4":
 		m.screen = viewConfig
 		m.cfgEditingField = 0
 		m.cfgNotice = ""
-		return m, nil
-
-	case 4: // [0] Salir
+	case "0":
 		return m, tea.Quit
 	}
 	return m, nil
 }
 
-func (m Model) updateAreasKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch strings.ToLower(msg.String()) {
-	case "ctrl+c":
-		return m, tea.Quit
-	case "esc", "q":
-		m.exitAcademyToReturnScreen()
-		return m, nil
-	case "1":
-		return m.switchDownloadTab(1)
-	case "2":
-		return m.switchDownloadTab(2)
-	case "3":
-		return m.switchDownloadTab(3)
-	case "4":
-		return m.switchDownloadTab(4)
-	case "up", "k":
-		if m.areaCursor > 0 {
-			m.areaCursor--
-		} else {
-			m.areaCursor = len(bulkAreaOrder) - 1
-		}
-		return m, nil
-	case "down", "j":
-		m.areaCursor = (m.areaCursor + 1) % len(bulkAreaOrder)
-		return m, nil
-	case "enter", " ":
-		return m.startAreaBulkExport(bulkAreaOrder[m.areaCursor])
+func (m Model) formatSummary() string {
+	lang := strings.ToUpper(m.settings.Lang)
+	if lang == "" {
+		lang = "EN"
 	}
-	return m, nil
+	formats := []string{"MD"}
+	if m.settings.LocalImages {
+		formats[0] += "+img"
+	}
+	if m.settings.EmbedImages {
+		formats = append(formats, "Base64")
+	}
+	if m.settings.GeneratePDF {
+		formats = append(formats, "PDF")
+	}
+	return lang + " · " + strings.Join(formats, " · ")
+}
+
+type homeLayout struct {
+	width, left, top, menuWidth, firstRow int
+	banner, details, side                 bool
+}
+
+func (m Model) homeLayout() homeLayout {
+	w := min(108, m.width)
+	l := homeLayout{width: w, left: (m.width - w) / 2, menuWidth: w}
+	l.banner = w >= 58 && m.height >= 22
+	l.details = m.height >= 15
+	l.side = w >= 94 && l.details
+	if l.side {
+		l.menuWidth -= 34
+	}
+	// Heading, menu border, rows, closing border, notice and key hints.
+	l.firstRow = 2
+	if l.details {
+		l.firstRow += 3
+	}
+	if l.banner {
+		l.firstRow += 7
+	}
+	l.top = max(0, (m.height-l.firstRow-len(homeMenuItems)-3)/2)
+	l.firstRow += l.top
+	return l
 }
 
 func (m Model) renderHome() string {
-	boxW := min(90, max(64, m.width-4))
-	innerW := boxW - 4
-
-	acadStatus := stRed.Render("[-] Academy")
-	if strings.TrimSpace(m.settings.Cookies) != "" {
-		acadStatus = stHTB.Render("[+] Academy OK")
+	l := m.homeLayout()
+	w := l.width
+	title := stHTB.Render("HTB") + stCyan.Bold(true).Render("2") + stHTB.Render("MD")
+	var lines []string
+	if l.banner {
+		lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, RenderBanner()), "")
+		title = stBold.Render("Inicio")
 	}
-	labsStatus := stDim.Render("[-] HTB Labs")
+	version := stDim.Render(appVersion+"  ·  ") + stPurple.Render("purpe")
+	lines = append(lines, edges(title, version, w))
+	academy, labs := "sin cookie", "sin token"
+	if m.forcePublic {
+		academy = "público"
+	} else if strings.TrimSpace(m.settings.Cookies) != "" {
+		academy = "con cookie"
+	}
 	if strings.TrimSpace(m.settings.LabsToken) != "" {
-		labsStatus = stCyan.Render("[+] HTB Labs OK")
+		labs = "con token"
 	}
-	langTag := m.settings.Lang
-	if langTag == "" {
-		langTag = "en"
+	if l.details {
+		accounts := stHTB.Render("Academy ") + stText.Render(academy) + "   " + stCyan.Render("Labs ") + stText.Render(labs)
+		if !l.side && w >= 68 {
+			accounts = edges(accounts, stDim.Render(m.formatSummary()), w)
+		}
+		lines = append(lines, accounts)
 	}
-	statusLine := fmt.Sprintf("  %s  %s  %s  PDF: %s  %s  Lang: %s  %s  Out: %s",
-		acadStatus, labsStatus,
-		stDim.Render("|"), stText.Render(m.pdfEngine),
-		stDim.Render("|"), stText.Render(langTag),
-		stDim.Render("|"), stDim.Render(Truncate(config.ShortenHome(m.settings.OutputDir), 22)))
-
+	inner := l.menuWidth - 4
 	var rows []string
-	rows = append(rows, stHTB.Render("  PICK YOUR MODE  ")+stDim.Render("(Flechas / 1-4 / Clic + Enter)"))
-	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
-
-	titleW := 36
-	descW := max(18, innerW-titleW-10)
+	if l.details {
+		rows = append(rows, stDim.Render("  ACCESOS"), rule(inner))
+	}
 	for i, item := range homeMenuItems {
-		titlePad := fmt.Sprintf("%-*s", titleW, Truncate(item.title, titleW))
-		descTxt := Truncate(item.desc, descW)
+		label := "[" + item.key + "] " + item.title
+		desc := ""
+		if inner >= 54 {
+			desc = clip(item.desc, inner-23)
+			label = cell(label, 21)
+		}
 		if i == m.homeCursor {
-			plain := fmt.Sprintf(" > [%s] %s %s", item.key, titlePad, descTxt)
-			rows = append(rows, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
+			rows = append(rows, stRowSel.Render(cell("› "+label+desc, inner)))
 		} else {
-			keyStyled := stHTB.Render("[" + item.key + "]")
-			if item.key == "0" {
-				keyStyled = stDim.Render("[0]")
-			}
-			rows = append(rows, fmt.Sprintf("   %s %s %s", keyStyled, stBold.Render(titlePad), stDim.Render(descTxt)))
+			rows = append(rows, "  "+stText.Render(label)+stDim.Render(desc))
 		}
 	}
-
-	menuBox := stBoxHTB.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
-
-	var out []string
-	out = append(out, RenderBanner())
-	out = append(out, RenderSubtitle("Own the notes. Track the grind."))
-	out = append(out, "")
-	out = append(out, statusLine)
-	out = append(out, "")
-	out = append(out, menuBox)
-
-	if m.cfgLoginRunning {
-		out = append(out, "")
-		out = append(out, "  "+m.spin.View()+" "+stHTB.Render(m.cfgLoginStatus))
-		out = append(out, "  "+stDim.Render("Inicia sesion en la ventana del navegador... [Esc] Cancelar"))
-	} else {
-		if m.latestVersion != "" {
-			out = append(out, "")
-			out = append(out, "  "+stCyan.Bold(true).Render("[!] Nueva version v"+m.latestVersion+" disponible")+
-				stDim.Render("  ->  ")+stText.Render("npm i -g htb2md@latest"))
+	menu := stBoxHTB.Width(l.menuWidth-2).Padding(0, 1).Render(strings.Join(rows, "\n"))
+	if l.side {
+		const sideW = 29
+		count := fmt.Sprintf("%d módulos", len(m.allModules))
+		if m.bgSyncing {
+			count = m.spin.View() + " Sincronizando"
 		}
-		if m.homeNotice != "" {
-			out = append(out, "")
-			out = append(out, "  "+stYellow.Render(m.homeNotice))
+		info := []string{
+			stCyan.Bold(true).Render("BIBLIOTECA"), rule(sideW),
+			edges(stDim.Render("Catálogo"), count, sideW),
+			edges(stDim.Render("Locales"), fmt.Sprint(len(m.localMap)), sideW),
+			"", stText.Render(clip(m.formatSummary(), sideW)),
+			stDim.Render(clip(config.ShortenHome(m.settings.OutputDir), sideW)),
 		}
-		out = append(out, "")
-		out = append(out, "  "+stHTB.Render("[Up/Down]")+stDim.Render(" Mover   ")+
-			stHTB.Render("[Enter/Clic]")+stDim.Render(" Abrir   ")+
-			stHTB.Render("[1-4]")+stDim.Render(" Acceso rapido   ")+
-			stDim.Render("[0/Esc/q] Salir"))
+		panel := stBox.Width(sideW+2).Padding(0, 1).Render(strings.Join(info, "\n"))
+		menu = lipgloss.JoinHorizontal(lipgloss.Top, menu, " ", panel)
 	}
-	return strings.Join(out, "\n")
-}
-
-func (m Model) renderAreas() string {
-	boxW := min(84, max(60, m.width-4))
-	innerW := boxW - 4
-
-	header := m.renderDownloadSubnav(3, "  "+stDim.Render("[Enter/Clic] Descargar area  [Esc] Menu"))
-
-	var rows []string
-	rows = append(rows, stDim.Render(fmt.Sprintf("   %-16s %-12s %-15s %-12s", "AREA", "TOTAL", "DISPONIBLES", "YA LOCALES")))
-	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
-
-	for i, area := range bulkAreaOrder {
-		mods := m.allModules
-		label := "TODAS LAS AREAS"
-		if area != "ALL" {
-			mods = academy.FilterByArea(m.allModules, area)
-			label = area
-		}
-		tot := len(mods)
-		avail, loc := 0, 0
-		for _, mod := range mods {
-			if academy.IsAvailable(mod) {
-				avail++
-			}
-			if m.localMap[mod.Slug].Any() {
-				loc++
-			}
-		}
-		if i == m.areaCursor {
-			plain := fmt.Sprintf(" > %-16s %-12s %-15s %-12s",
-				label, fmt.Sprintf("%d mods", tot), fmt.Sprintf("%d open/free", avail), fmt.Sprintf("%d local", loc))
-			rows = append(rows, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
-		} else {
-			lblStyled := stHTB.Render(fmt.Sprintf("%-16s", label))
-			if area != "ALL" {
-				lblStyled = areaStyle(area).Bold(true).Render(fmt.Sprintf("%-16s", label))
-			}
-			rows = append(rows, fmt.Sprintf("   %s %s %s %s",
-				lblStyled,
-				stDim.Render(fmt.Sprintf("%-12s", fmt.Sprintf("%d mods", tot))),
-				stGreen.Render(fmt.Sprintf("%-15s", fmt.Sprintf("%d open/free", avail))),
-				stCyan.Render(fmt.Sprintf("%-12s", fmt.Sprintf("%d local", loc)))))
-		}
+	notice := stDim.Render(homeMenuItems[m.homeCursor].desc)
+	footer := shortcuts(w, "↑↓ Mover", "Enter Abrir", "Esc Salir", "1–4 Acceso directo")
+	switch {
+	case m.cfgLoginRunning:
+		notice = m.spin.View() + " " + stText.Render(m.cfgLoginStatus)
+		footer = shortcuts(w, "Esc Cancelar") + stDim.Render("   Continúa en el navegador")
+	case m.homeNotice != "":
+		notice = stYellow.Render(m.homeNotice)
+	case m.latestVersion != "":
+		notice = stCyan.Render("Nueva versión v"+m.latestVersion) + stDim.Render("  ·  npm i -g htb2md@latest")
+	case w >= 58:
+		notice = ""
 	}
-
-	box := stBox.Width(boxW).Padding(0, 1).Render(strings.Join(rows, "\n"))
-	note := stDim.Render("  [+] Auto-desbloquea modulos gratis (0c) | [-] Omite modulos de pago | [*] Reanuda saltando locales")
-	footer := stDim.Render("  [1/2/3/4] Modulos/Paths/Areas/Progreso  [Up/Down] Mover  [Enter/Clic] Descargar  [Esc] Menu")
-	return strings.Join([]string{header, "", box, "", note, footer}, "\n")
+	lines = append(lines, menu, clip(notice, w), clip(footer, w))
+	return strings.Repeat("\n", l.top) + lipgloss.NewStyle().PaddingLeft(l.left).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) renderLoading() string {
-	var b strings.Builder
-	b.WriteString("\n")
-	b.WriteString(RenderBanner())
-	b.WriteString("\n")
-	b.WriteString(RenderSubtitle("Own the notes. Track the grind."))
-	b.WriteString("\n\n")
-	b.WriteString(fmt.Sprintf("  %s %s\n", m.spin.View(), stText.Render("Sincronizando catalogo de HTB Academy...")))
-	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Config:"), stDim.Render(config.ShortenHome(m.settings.EnvPath))))
-	b.WriteString(fmt.Sprintf("  %s %s\n", stDim.Render("Output:"), stDim.Render(config.ShortenHome(m.settings.OutputDir))))
-	b.WriteString("\n  " + stDim.Render("[Esc] Volver al menu") + "\n")
-	return b.String()
+	return strings.Join([]string{
+		stHTB.Render("HTB ACADEMY"), "",
+		m.spin.View() + " " + stText.Render("Sincronizando catálogo…"),
+		clip(stDim.Render(config.ShortenHome(m.settings.OutputDir)), m.width), "",
+		shortcuts(m.width, "Esc Volver"),
+	}, "\n")
 }

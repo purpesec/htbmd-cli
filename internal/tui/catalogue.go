@@ -103,6 +103,7 @@ func (m *Model) changeAcademySession(cookies string) {
 	m.selectedIDs = make(map[string]bool)
 	m.allPaths, m.filteredPath = nil, nil
 	m.pathsLoading = false
+	m.pathError = ""
 }
 
 // A refresh or an asynchronous [LOCAL] update can move the current row.

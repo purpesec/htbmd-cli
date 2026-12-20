@@ -32,6 +32,7 @@ func (m *Model) persistSettings(next config.Settings) bool {
 		m.statsID++
 		m.statsReady, m.statsLoading = false, false
 		m.statsView = viewport.Model{}
+		m.statsContent = ""
 	}
 	if next.LabsToken != m.settings.LabsToken {
 		m.labsSession++
@@ -67,7 +68,7 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.cfgLoginCancel != nil {
 				m.cfgLoginCancel()
 			}
-			m.cfgLoginStatus = "Cancelling browser login..."
+			m.cfgLoginStatus = "Cancelando inicio de sesión…"
 			return m, nil
 		}
 		return m, nil
@@ -143,7 +144,7 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfgEditingField = 2
 		m.cfgInput.EchoMode = textinput.EchoPassword
 		m.cfgInput.SetValue("")
-		m.cfgInput.Placeholder = "Paste htb_academy_session, Cookie-Editor JSON, or .env path..."
+		m.cfgInput.Placeholder = "Cookie, JSON de Cookie-Editor o ruta .env"
 		m.cfgInput.Focus()
 		return m, nil
 	case "3":
@@ -157,7 +158,7 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		next := m.settings
 		next.Lang = config.SupportedLanguages[idx].Code
 		if m.persistSettings(next) {
-			m.cfgNotice = "[+] Language: " + config.LangLabel(m.settings.Lang)
+			m.cfgNotice = "Idioma: " + config.LangLabel(m.settings.Lang)
 		}
 		return m, nil
 	case "4", "5", "6", "8":
@@ -184,7 +185,7 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfgEditingField = 9
 		m.cfgInput.EchoMode = textinput.EchoPassword
 		m.cfgInput.SetValue("")
-		m.cfgInput.Placeholder = "Paste HTB Labs App Token (or type 'clear')..."
+		m.cfgInput.Placeholder = "Token de Labs o 'clear' para borrar"
 		m.cfgInput.Focus()
 		return m, nil
 	}
@@ -192,69 +193,65 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) renderConfig() string {
+	w := min(m.width, 92)
 	envPath := m.settings.EnvPath
 	if envPath == "" {
-		envPath = config.DefaultEnvPath() + " (new)"
+		envPath = config.DefaultEnvPath()
 	}
-
-	var b strings.Builder
-	b.WriteString(RenderBanner() + "\n")
-	b.WriteString(RenderSubtitle("Configuration & Settings") + "\n\n")
-
-	browserHint := stDim.Render("no Chromium browser found")
-	if m.browserName != "" {
-		browserHint = stGreen.Render("Auto Academy + Labs via " + m.browserName + " (Recommended)")
+	header := stHTB.Render("HTB2MD") + stDim.Render("  /  ") + stBold.Render("Configuración")
+	browser := m.browserName
+	if browser == "" {
+		browser = "Sin navegador compatible"
 	}
-
-	rows := []string{
-		fmt.Sprintf("%s %s", stCyan.Render("Config (.env):"), stBold.Render(envPath)),
-		stDim.Render(strings.Repeat("-", 70)),
-		fmt.Sprintf("%s Browser Login  : %s", stHTB.Render("[1]"), browserHint),
-		fmt.Sprintf("%s Manual Cookie  : %s", stHTB.Render("[2]"), stText.Render(config.MaskCookie(m.settings.Cookies))),
-		fmt.Sprintf("%s Idioma         : %s", stHTB.Render("[3]"), stText.Render(config.LangLabel(m.settings.Lang))),
-		fmt.Sprintf("%s MD local       : %s", stHTB.Render("[4]"), boolStyled(m.settings.LocalImages)+" (images/)"),
-		fmt.Sprintf("%s MD embedded    : %s", stHTB.Render("[5]"), boolStyled(m.settings.EmbedImages)+" (Base64)"),
-		fmt.Sprintf("%s PDF            : %s", stHTB.Render("[6]"), boolStyled(m.settings.GeneratePDF)+stDim.Render(" (engine: "+m.pdfEngine+")")),
-		fmt.Sprintf("%s Destino        : %s", stHTB.Render("[7]"), stText.Render(config.ShortenHome(m.settings.OutputDir))),
-		fmt.Sprintf("%s Workers        : %s", stHTB.Render("[8]"), stText.Render(fmt.Sprintf("%d parallel", m.settings.Workers))),
-		fmt.Sprintf("%s HTB Labs Token : %s", stHTB.Render("[9]"), stText.Render(config.MaskToken(m.settings.LabsToken))),
-	}
-
-	b.WriteString(stBox.Width(min(78, max(54, m.width-4))).Padding(0, 1).Render(strings.Join(rows, "\n")))
-	b.WriteString("\n\n")
-
-	if m.cfgNotice != "" {
-		b.WriteString("  " + stYellow.Render(m.cfgNotice) + "\n\n")
-	}
-
-	if m.cfgLoginRunning {
-		b.WriteString("  " + m.spin.View() + " " + stHTB.Render(m.cfgLoginStatus) + "\n")
-		b.WriteString("  " + stDim.Render("Complete login in the browser window. [Esc] Cancel") + "\n")
-	} else if m.cfgEditingField != 0 {
-		promptTitle := ""
-		switch m.cfgEditingField {
-		case 2:
-			promptTitle = "Paste htb_academy_session, Cookie-Editor JSON, or .env path:"
-		case 7:
-			promptTitle = "Enter output directory path:"
-		case 9:
-			promptTitle = "Paste HTB Labs App Token (https://app.hackthebox.com/profile/settings):"
+	credential := func(value string) string {
+		if strings.TrimSpace(value) == "" {
+			return stDim.Render("Sin configurar")
 		}
-		b.WriteString("  " + stHTB.Render(promptTitle) + "\n")
-		b.WriteString("  " + m.cfgInput.View() + "\n")
-		b.WriteString("  " + stDim.Render("[Enter] Save   [Esc] Cancel") + "\n")
-	} else {
-		b.WriteString("  " + stHTB.Render("[1]") + stText.Render(" Browser Login (SSO)   ") +
-			stHTB.Render("[Enter/Esc]") + stText.Render(" Volver al Menu   ") +
-			stHTB.Render("[2-9]") + stText.Render(" Editar   ") +
-			stDim.Render("[Ctrl-C] Salir") + "\n")
+		return stGreen.Render("Configurada")
 	}
-	return b.String()
+	row := func(key, label, value string) string {
+		return clip(stHTB.Render("["+key+"] ")+stText.Render(cell(label, 17))+value, w-4)
+	}
+	rows := []string{
+		row("1", "Iniciar sesión", browser),
+		row("2", "Cookie Academy", credential(m.settings.Cookies)),
+		row("9", "Clave de Labs", credential(m.settings.LabsToken)),
+		row("3", "Idioma", config.LangLabel(m.settings.Lang)),
+		row("4", "Imágenes locales", boolStyled(m.settings.LocalImages)+stDim.Render("  images/")),
+		row("5", "MD incrustado", boolStyled(m.settings.EmbedImages)+stDim.Render("  Base64")),
+		row("6", "PDF", boolStyled(m.settings.GeneratePDF)+stDim.Render("  "+m.pdfEngine)),
+		row("7", "Destino", config.ShortenHome(m.settings.OutputDir)),
+		row("8", "En paralelo", fmt.Sprintf("%d módulos", m.settings.Workers)),
+	}
+	notice := stDim.Render(clip(config.ShortenHome(envPath), w))
+	if m.cfgNotice != "" {
+		notice = stYellow.Render(clip(m.cfgNotice, w))
+	}
+	if m.cfgEditingField != 0 {
+		labels := map[int]string{2: "Cookie de Academy", 7: "Carpeta de destino", 9: "Token de HTB Labs"}
+		field := stBoxHTB.Width(w-2).Padding(0, 1).Render(stBold.Render(labels[m.cfgEditingField]) + "\n" + clip(m.cfgInput.View(), w-4))
+		return strings.Join([]string{header, "", field, notice, shortcuts(w, "Enter Guardar", "Esc Cancelar")}, "\n")
+	}
+	footer := shortcuts(w, "1–9 Editar", "Esc Volver", "Ctrl+C Salir")
+	if m.cfgLoginRunning {
+		notice = clip(m.spin.View()+" "+m.cfgLoginStatus, w)
+		footer = shortcuts(w, "Esc Cancelar")
+	}
+	body := strings.Join(rows, "\n")
+	if m.height >= 18 {
+		group := func(label string, items []string) string {
+			return stBox.Width(w-2).Padding(0, 1).Render(stCyan.Bold(true).Render(label) + "\n" + strings.Join(items, "\n"))
+		}
+		body = group("Acceso", rows[:3]) + "\n" + group("Exportación", rows[3:])
+	} else if m.height >= 14 {
+		body = stBox.Width(w-2).Padding(0, 1).Render(body)
+	}
+	return strings.Join([]string{header, body, notice, footer}, "\n")
 }
 
 func boolStyled(v bool) string {
 	if v {
-		return stHTB.Render("ON ")
+		return stHTB.Render("Sí")
 	}
-	return stDim.Render("OFF")
+	return stDim.Render("No")
 }

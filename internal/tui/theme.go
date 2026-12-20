@@ -30,11 +30,6 @@ func RenderBanner() string {
 	return strings.Join(lines, "\n")
 }
 
-// RenderSubtitle returns the console tagline with "by purpe" branding.
-func RenderSubtitle(section string) string {
-	return "  " + stText.Render(section) + stDim.Render("  ·  by ") + stPurple.Bold(true).Render("purpe")
-}
-
 var (
 	colHTB    = lipgloss.Color("#9fef00")
 	colGreen  = lipgloss.Color("#4ade80")
@@ -43,25 +38,25 @@ var (
 	colRed    = lipgloss.Color("#f87171")
 	colPurple = lipgloss.Color("#c084fc")
 	colText   = lipgloss.Color("#e2e8f0")
-	colDim    = lipgloss.Color("#64748b")
-	colBorder = lipgloss.Color("#334155")
-	colRowBg  = lipgloss.Color("#16202a")
+	colDim    = lipgloss.Color("#94a6bc")
+	colBorder = lipgloss.Color("#41546b")
+	colRowBg  = lipgloss.Color("#1b3043")
 
-	stHTB     = lipgloss.NewStyle().Foreground(colHTB).Bold(true)
-	stGreen   = lipgloss.NewStyle().Foreground(colGreen)
-	stCyan    = lipgloss.NewStyle().Foreground(colCyan)
-	stYellow  = lipgloss.NewStyle().Foreground(colYellow)
-	stRed     = lipgloss.NewStyle().Foreground(colRed)
-	stPurple  = lipgloss.NewStyle().Foreground(colPurple)
-	stText    = lipgloss.NewStyle().Foreground(colText)
-	stBold    = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffffff")).Bold(true)
-	stDim     = lipgloss.NewStyle().Foreground(colDim)
-	stTabOn    = lipgloss.NewStyle().Foreground(lipgloss.Color("#0b1117")).Background(colHTB).Bold(true).Padding(0, 1)
-	stSubTabOn = lipgloss.NewStyle().Foreground(colCyan).Background(colRowBg).Bold(true).Padding(0, 1)
+	stHTB      = lipgloss.NewStyle().Foreground(colHTB).Bold(true)
+	stGreen    = lipgloss.NewStyle().Foreground(colGreen)
+	stCyan     = lipgloss.NewStyle().Foreground(colCyan)
+	stYellow   = lipgloss.NewStyle().Foreground(colYellow)
+	stRed      = lipgloss.NewStyle().Foreground(colRed)
+	stPurple   = lipgloss.NewStyle().Foreground(colPurple)
+	stText     = lipgloss.NewStyle().Foreground(colText)
+	stBold     = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffffff")).Bold(true)
+	stDim      = lipgloss.NewStyle().Foreground(colDim)
+	stTabOn    = lipgloss.NewStyle().Foreground(lipgloss.Color("#0b1117")).Background(colHTB).Bold(true)
+	stSubTabOn = lipgloss.NewStyle().Foreground(colCyan).Background(colRowBg).Bold(true)
 	stTabOff   = lipgloss.NewStyle().Foreground(colDim)
-	stRowSel  = lipgloss.NewStyle().Background(colRowBg).Foreground(lipgloss.Color("#ffffff")).Bold(true)
-	stBox     = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colBorder)
-	stBoxHTB  = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colHTB)
+	stRowSel   = lipgloss.NewStyle().Background(colRowBg).Foreground(lipgloss.Color("#ffffff")).Bold(true)
+	stBox      = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colBorder)
+	stBoxHTB   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colHTB)
 )
 
 func areaStyle(area string) lipgloss.Style {

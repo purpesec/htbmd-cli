@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
@@ -19,6 +20,7 @@ type dashboardModel struct {
 	statsID      uint64
 	statsView    viewport.Model
 	statsReady   bool
+	statsContent string
 }
 
 func (m Model) startStats(mode string) (tea.Model, tea.Cmd) {
@@ -37,7 +39,7 @@ func (m Model) loadStatsCmd(mode string) tea.Cmd {
 		rep := service.LoadProgress(settings, mode)
 		switch {
 		case errors.Is(rep.AcademyErr, service.ErrMissingCookie):
-			fmt.Fprintln(&buf, "\n  [!] HTB Academy requires HTB_COOKIES. Press Ctrl-E -> [1] to configure.")
+			fmt.Fprintln(&buf, "\n  [!] Academy: inicia sesión con Ctrl+E → [1].")
 		case rep.AcademyErr != nil:
 			fmt.Fprintf(&buf, "\n  [!] %v\n", rep.AcademyErr)
 		case rep.Academy != nil:
@@ -45,16 +47,16 @@ func (m Model) loadStatsCmd(mode string) tea.Cmd {
 		}
 		switch {
 		case errors.Is(rep.LabsErr, service.ErrMissingToken):
-			fmt.Fprintln(&buf, "\n  [!] HTB Labs requires HTB_LABS_TOKEN.")
-			fmt.Fprintln(&buf, "      1) Generate an App Token at: https://app.hackthebox.com/profile/settings")
-			fmt.Fprintln(&buf, "      2) Press [c] (or Ctrl-E -> [9]) to save your token in .env.")
+			fmt.Fprintln(&buf, "\n  [!] HTB Labs requiere un token.")
+			fmt.Fprintln(&buf, "      1) Créalo en https://app.hackthebox.com/profile/settings")
+			fmt.Fprintln(&buf, "      2) Pulsa Ctrl+E → [9] para guardarlo.")
 		case rep.LabsErr != nil:
 			fmt.Fprintf(&buf, "\n  [!] %v\n", rep.LabsErr)
 		case rep.Labs != nil:
 			RenderLabsDashboard(&buf, *rep.Labs)
 		}
 		if buf.Len() == 0 {
-			return statsLoadedMsg{requestID: id, mode: mode, err: fmt.Errorf("no progress data available")}
+			return statsLoadedMsg{requestID: id, mode: mode, err: errors.New("sin datos de progreso")}
 		}
 		return statsLoadedMsg{requestID: id, mode: mode, content: buf.String()}
 	}
@@ -125,25 +127,31 @@ func (m *dashboardModel) apply(msg statsLoadedMsg, width, height int) {
 	}
 	m.statsLoading = false
 	if !m.statsReady {
-		m.statsView = viewport.New(max(40, width-4), max(10, height-7))
+		m.statsView = viewport.New(1, 1)
 		m.statsReady = true
 	}
+	m.statsContent = msg.content
 	if msg.err != nil {
-		m.statsView.SetContent("\n  " + stRed.Render("[!] "+msg.err.Error()))
-	} else {
-		m.statsView.SetContent(msg.content)
+		m.statsContent = stRed.Render("[!] " + msg.err.Error())
 	}
+	m.resizeStats(width, height)
 	m.statsView.GotoTop()
 }
 
+func (m *dashboardModel) resizeStats(width, height int) {
+	m.statsView.Width = max(1, width-2)
+	m.statsView.Height = max(1, height-4)
+	m.statsView.SetContent(ansi.Wrap(m.statsContent, m.statsView.Width, ""))
+	m.statsView.SetYOffset(m.statsView.YOffset)
+}
+
 func (m Model) renderStats() string {
-	var header, footer string
+	var header string
+	footer := shortcuts(m.width, "↑↓ Mover", "r Actualizar", "Esc Volver", "Ctrl+E Ajustes")
 	if m.statsContext == "labs" {
-		header = m.renderLabsSubnav(3, "  "+stDim.Render("Telemetria HTB Labs v4"))
-		footer = stDim.Render("[1/2/3] Maquinas/Writeups/Progreso  [Up/Down/PgUp/PgDn] Desplazar  [r] Refrescar  [Esc] Menu")
+		header = m.renderLabsSubnav(3, "")
 	} else {
-		header = m.renderDownloadSubnav(4, "  "+stDim.Render("Telemetria HTB Academy"))
-		footer = stDim.Render("[1/2/3/4] Modulos/Paths/Areas/Progreso  [Up/Down/PgUp/PgDn] Desplazar  [r] Refrescar  [Esc] Menu")
+		header = m.renderDownloadSubnav(4, "")
 	}
 	if m.statsLoading {
 		return header + "\n\n  " + m.spin.View() + " Cargando progreso en vivo...\n\n" + footer
@@ -151,6 +159,6 @@ func (m Model) renderStats() string {
 	if !m.statsReady {
 		return header + "\n\n  " + stDim.Render("Sin telemetria cargada.") + "\n\n" + footer
 	}
-	box := stBox.Width(max(44, m.width-2)).Render(m.statsView.View())
+	box := stBox.Width(m.statsView.Width).Render(m.statsView.View())
 	return lipgloss.JoinVertical(lipgloss.Left, header, box, footer)
 }

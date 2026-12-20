@@ -15,6 +15,8 @@ import (
 )
 
 type browserModel struct {
+	browserHelp   bool
+	areaCounts    map[string]int
 	bgSyncing     bool
 	syncedOnce    bool
 	catalogueID   uint64
@@ -97,6 +99,10 @@ func (m *browserModel) buildRows() {
 	if m.activeDiff != "" {
 		mods = academy.FilterByDifficulty(mods, m.activeDiff)
 	}
+	m.areaCounts = map[string]int{"ALL": len(mods)}
+	for _, mod := range mods {
+		m.areaCounts[mod.Area]++
+	}
 	if m.activeArea != "ALL" {
 		mods = academy.FilterByArea(mods, m.activeArea)
 	}
@@ -149,8 +155,18 @@ func (m *browserModel) buildRows() {
 	}
 }
 
+const listFirstRow = 5
+
 func (m Model) listViewportHeight() int {
-	return max(6, m.height-9)
+	return max(1, m.height-listFirstRow-3) // bottom border and two hint lines
+}
+
+var catalogueAreas = []string{"ALL", "Offensive", "Defensive", "General", "Purple", "LetsDefend"}
+
+func (m *Model) setArea(tab int) {
+	m.activeArea = catalogueAreas[tab-1]
+	m.cursor, m.lastClickIdx = 0, -1
+	m.rebuildRows()
 }
 
 func (m *Model) clampBrowserScroll() {
@@ -163,6 +179,15 @@ func visibleOffset(offset, cursor, height int) int {
 }
 
 func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.browserHelp {
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "?", "esc", "q", "enter":
+			m.browserHelp = false
+		}
+		return m, nil
+	}
 	if m.searchActive {
 		switch strings.ToLower(msg.String()) {
 		case "ctrl+c":
@@ -219,6 +244,10 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searchActive = true
 		m.searchInput.Focus()
 		return m, nil
+	case "?":
+		m.browserHelp = true
+		m.lastClickIdx = -1
+		return m, nil
 	case "1":
 		return m.switchDownloadTab(1)
 	case "2":
@@ -247,35 +276,11 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cursor = min(max(0, len(m.rows)-1), m.cursor+m.listViewportHeight())
 		m.clampBrowserScroll()
 		return m, nil
-	case "f1", "alt+0":
-		m.activeArea = "ALL"
-		m.cursor = 0
-		m.rebuildRows()
+	case "f1", "f2", "f3", "f4", "f5", "f6":
+		m.setArea(int(msg.String()[1] - '0'))
 		return m, nil
-	case "f2", "alt+1":
-		m.activeArea = "Offensive"
-		m.cursor = 0
-		m.rebuildRows()
-		return m, nil
-	case "f3", "alt+2":
-		m.activeArea = "Defensive"
-		m.cursor = 0
-		m.rebuildRows()
-		return m, nil
-	case "f4", "alt+3":
-		m.activeArea = "General"
-		m.cursor = 0
-		m.rebuildRows()
-		return m, nil
-	case "f5", "alt+4":
-		m.activeArea = "Purple"
-		m.cursor = 0
-		m.rebuildRows()
-		return m, nil
-	case "f6", "alt+5":
-		m.activeArea = "LetsDefend"
-		m.cursor = 0
-		m.rebuildRows()
+	case "alt+0", "alt+1", "alt+2", "alt+3", "alt+4", "alt+5":
+		m.setArea(int(msg.String()[4]-'0') + 1)
 		return m, nil
 	case "ctrl+g", "g":
 		m.grouped = !m.grouped

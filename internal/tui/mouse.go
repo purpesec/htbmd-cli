@@ -7,6 +7,26 @@ import (
 )
 
 func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if m.screen == viewBrowser && m.browserHelp {
+		return m, nil
+	}
+	click := msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft
+	if click && msg.Y == 0 {
+		switch m.screen {
+		case viewBrowser, viewAreas, viewPaths, viewStats, viewLabsMachines, viewLabsWriteups, viewLabsAutomation:
+			if (m.screen == viewLabsAutomation && m.automation.sudoIntent != "") || m.wuEditingStep != 0 {
+				return m, nil
+			}
+			labs := m.screen == viewLabsMachines || m.screen == viewLabsWriteups || m.screen == viewLabsAutomation ||
+				(m.screen == viewStats && m.statsContext == "labs")
+			if tab := m.navigation(labs, 0).hit(msg.X); tab > 0 {
+				if labs {
+					return m.switchLabsTab(tab)
+				}
+				return m.switchDownloadTab(tab)
+			}
+		}
+	}
 	switch m.screen {
 	case viewHome:
 		if m.cfgLoginRunning {
@@ -20,20 +40,15 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.homeCursor++
 			return m, nil
 		}
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			// Home menu items start at Y=13 (banner 6 + subtitle 2 + status 2 + box border 1 + header 2)
-			rowY := msg.Y - 13
-			if rowY >= 0 && rowY < len(homeMenuItems) {
+		if click {
+			l := m.homeLayout()
+			rowY := msg.Y - l.firstRow
+			if msg.X > l.left && msg.X < l.left+l.menuWidth-1 && rowY >= 0 && rowY < len(homeMenuItems) {
 				m.homeCursor = rowY
 				return m.executeHomeChoice(rowY)
 			}
 		}
 	case viewAreas:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-			if tab := detectDownloadNavClick(msg.X); tab > 0 {
-				return m.switchDownloadTab(tab)
-			}
-		}
 		if msg.Button == tea.MouseButtonWheelUp && m.areaCursor > 0 {
 			m.areaCursor--
 			return m, nil
@@ -42,21 +57,14 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.areaCursor++
 			return m, nil
 		}
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			rowY := msg.Y - 5
+		if click && msg.X > 0 && msg.X < min(94, m.width)-1 {
+			rowY := msg.Y - areaFirstRow
 			if rowY >= 0 && rowY < len(bulkAreaOrder) {
 				m.areaCursor = rowY
 				return m.startAreaBulkExport(bulkAreaOrder[rowY])
 			}
 		}
 	case viewPaths:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-			m.pathSearchActive = false
-			m.pathSearch.Blur()
-			if tab := detectDownloadNavClick(msg.X); tab > 0 {
-				return m.switchDownloadTab(tab)
-			}
-		}
 		if msg.Button == tea.MouseButtonWheelUp && m.pathCursor > 0 {
 			m.pathCursor--
 			m.clampPathScroll()
@@ -67,9 +75,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.clampPathScroll()
 			return m, nil
 		}
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			rowY := msg.Y - 5
-			if rowY >= 0 {
+		if click && !m.pathsLoading && msg.X > 0 && msg.X < m.width-1 {
+			rowY := msg.Y - listFirstRow
+			if rowY >= 0 && rowY < m.listViewportHeight() {
 				idx := m.pathScroll + rowY
 				if idx >= 0 && idx < len(m.filteredPath) {
 					m.pathSearchActive = false
@@ -88,11 +96,12 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case viewBrowser:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-			m.searchActive = false
-			m.searchInput.Blur()
-			if tab := detectDownloadNavClick(msg.X); tab > 0 {
-				return m.switchDownloadTab(tab)
+		if click && msg.Y == 1 {
+			if tab := m.areaTabs().hit(msg.X); tab > 0 {
+				m.searchActive = false
+				m.searchInput.Blur()
+				m.setArea(tab)
+				return m, nil
 			}
 		}
 		if msg.Button == tea.MouseButtonWheelUp {
@@ -109,9 +118,8 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			// Rows start at Y=5 (top border + title + tabs + search + separator)
-			rowY := msg.Y - 5
+		if click && msg.X > 0 && msg.X <= m.browserListWidth() {
+			rowY := msg.Y - listFirstRow
 			if rowY >= 0 && rowY < m.listViewportHeight() {
 				idx := m.scrollOffset + rowY
 				if idx >= 0 && idx < len(m.rows) {
@@ -135,11 +143,6 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			if msg.Y == 0 {
-				if tab := detectLabsNavClick(msg.X); tab > 0 {
-					return m.switchLabsTab(tab)
-				}
-			}
 			// Clicking the "[a] Auto 1-clic: ..." banner at Y=3 (when scrolled to top) launches [a].
 			if msg.Y == 3 && m.automation.view.YOffset == 0 && !m.automation.enumInputActive {
 				return m.triggerAutomationAuto()
@@ -149,13 +152,6 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.automation.view, cmd = m.automation.view.Update(msg)
 		return m, cmd
 	case viewLabsMachines:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-			m.labsSearchActive = false
-			m.labsSearch.Blur()
-			if tab := detectLabsNavClick(msg.X); tab > 0 {
-				return m.switchLabsTab(tab)
-			}
-		}
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 1 {
 			m.labsSearchActive = false
 			m.labsSearch.Blur()
@@ -180,7 +176,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.wuEditingStep == 0 && !m.labsLoading && msg.X > 0 && msg.X <= m.labsMachinesListWidth() {
 			// Rows start at Y=5 (subnav + cat tabs + box border + search + separator)
 			rowY := msg.Y - 5
-			vh := max(6, m.height-11)
+			vh := m.labsListHeight()
 			if rowY >= 0 && rowY < vh {
 				idx := m.labsScroll + rowY
 				if idx >= 0 && idx < len(m.labsFiltered) {
@@ -191,13 +187,6 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case viewLabsWriteups:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-			m.wuSearchActive = false
-			m.wuSearch.Blur()
-			if tab := detectLabsNavClick(msg.X); tab > 0 {
-				return m.switchLabsTab(tab)
-			}
-		}
 		if msg.Button == tea.MouseButtonWheelUp && m.wuCursor > 0 {
 			m.wuCursor--
 			m.rebuildWriteupsList()
@@ -209,17 +198,6 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case viewStats:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 0 {
-			if m.statsContext == "labs" {
-				if tab := detectLabsNavClick(msg.X); tab > 0 {
-					return m.switchLabsTab(tab)
-				}
-			} else {
-				if tab := detectDownloadNavClick(msg.X); tab > 0 {
-					return m.switchDownloadTab(tab)
-				}
-			}
-		}
 		if m.statsReady {
 			var cmd tea.Cmd
 			m.statsView, cmd = m.statsView.Update(msg)

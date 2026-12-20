@@ -4,333 +4,286 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/config"
 )
 
+func (m Model) areaTabs() tabBar {
+	names := []string{"Todo", "Off", "Def", "Gen", "Pur", "LD"}
+	active := 1
+	for i, area := range catalogueAreas {
+		if area == m.activeArea {
+			active = i + 1
+		}
+	}
+	for detail := 2; ; detail-- {
+		labels := make([]string, len(names))
+		for i, name := range names {
+			labels[i] = fmt.Sprintf("F%d", i+1)
+			if detail >= 1 {
+				labels[i] += " " + name
+			}
+			if detail == 2 {
+				labels[i] += fmt.Sprintf(" %d", m.areaCounts[catalogueAreas[i]])
+			}
+		}
+		bar := tabs("", labels, active, stSubTabOn)
+		if lipgloss.Width(bar.text) <= m.width || detail == 0 {
+			if detail == 0 {
+				bar.text = edges(bar.text, stCyan.Render(names[active-1]), m.width)
+			}
+			return bar
+		}
+	}
+}
+
+func (m Model) browserListWidth() int {
+	if m.width >= 100 && m.height >= 18 {
+		return m.width - min(40, m.width/3) - 5 // two frames and a gutter
+	}
+	return max(1, m.width-2)
+}
+
+func searchLine(input textinput.Model, active bool, placeholder, filters string, width int) string {
+	if active {
+		return clip(input.View(), width)
+	}
+	left := stHTB.Render("/ ") + stDim.Render(placeholder)
+	if q := strings.TrimSpace(input.Value()); q != "" {
+		left = stHTB.Render("/ ") + stBold.Render(q)
+	}
+	return edges(left, stCyan.Render(filters), width)
+}
+
 func (m Model) renderBrowser() string {
-	// Area counts for live pill tabs
-	counts := map[string]int{"ALL": 0}
-	for _, mod := range m.allModules {
-		if m.statusFilter != "" && !m.matchesStatusFilter(mod) {
-			continue
-		}
-		if m.activeDiff != "" && !strings.EqualFold(strings.TrimSpace(mod.Difficulty), m.activeDiff) {
-			continue
-		}
-		counts["ALL"]++
-		a := mod.Area
-		if a == "" {
-			a = "Other"
-		}
-		counts[a]++
+	if m.browserHelp {
+		return m.renderBrowserHelp()
 	}
-
-	tabDefs := []struct{ key, lbl, area string }{
-		{"F1", "ALL", "ALL"},
-		{"F2", "OFF", "Offensive"},
-		{"F3", "DEF", "Defensive"},
-		{"F4", "GEN", "General"},
-		{"F5", "PUR", "Purple"},
-		{"F6", "LD", "LetsDefend"},
-	}
-	var tabParts []string
-	for _, t := range tabDefs {
-		txt := fmt.Sprintf("%s:%s(%d)", t.key, t.lbl, counts[t.area])
-		if strings.EqualFold(m.activeArea, t.area) {
-			tabParts = append(tabParts, stTabOn.Render(txt))
-		} else {
-			tabParts = append(tabParts, stTabOff.Render(txt))
-		}
-	}
-
-	langTag := m.settings.Lang
-	if langTag == "" {
-		langTag = "en"
-	}
-	var fmts []string
-	if m.settings.LocalImages {
-		fmts = append(fmts, "MD")
-	} else {
-		fmts = append(fmts, "URL")
-	}
-	if m.settings.EmbedImages {
-		fmts = append(fmts, "EMB")
-	}
-	if m.settings.GeneratePDF {
-		fmts = append(fmts, "PDF")
-	}
-	flt := ""
-	switch m.statusFilter {
-	case "avail":
-		flt += " " + stGreen.Render("[DISPONIBLES]")
-	case "pending":
-		flt += " " + stYellow.Render("[PENDIENTES]")
-	case "in_progress":
-		flt += " " + stCyan.Render("[EN PROGRESO]")
-	case "fav":
-		flt += " " + stPurple.Render("[FAVORITOS]")
-	case "local":
-		flt += " " + stHTB.Render("[LOCALES]")
-	}
-	if m.activeDiff != "" {
-		flt += " " + difficultyStyled(m.activeDiff)
-	}
+	meta := m.formatSummary()
 	if m.bgSyncing {
-		flt += " " + stDim.Render("["+m.spin.View()+" sync]")
+		meta = m.spin.View() + " Sincronizando"
 	}
-	selCount := ""
+	header := m.renderDownloadSubnav(1, stDim.Render(meta))
+	w, vh := m.browserListWidth(), m.listViewportHeight()
+	filters := map[string]string{"avail": "Disponibles", "pending": "Pendientes", "in_progress": "En curso", "fav": "Favoritos", "local": "Locales"}
+	filter := strings.TrimSpace(filters[m.statusFilter] + " " + m.activeDiff)
+	if n := len(m.selectedIDs); n > 0 {
+		filter = strings.TrimSpace(fmt.Sprintf("%s  +%d", filter, n))
+	}
+	search := searchLine(m.searchInput, m.searchActive, "Buscar módulo, slug o ID", filter, w-2)
+	rows := []string{" " + search, stDim.Render(m.moduleLine(w, nil, false))}
+	for i := m.scrollOffset; i < min(len(m.rows), m.scrollOffset+vh); i++ {
+		row := &m.rows[i]
+		line := m.moduleLine(w, row, i != m.cursor)
+		if i == m.cursor {
+			line = stRowSel.Render("›" + cell(line[1:], w-1))
+		} else if row.isHeader {
+			line = areaStyle(row.area).Bold(true).Render(line)
+		}
+		rows = append(rows, line)
+	}
+	if len(m.rows) == 0 {
+		rows = append(rows, stYellow.Render(clip(" Sin resultados. Revisa los filtros.", w)))
+	}
+	for len(rows) < vh+2 {
+		rows = append(rows, "")
+	}
+	body := stBox.Width(w).Render(strings.Join(rows, "\n"))
+	if sideW := m.width - w - 5; sideW > 0 {
+		details := m.renderTargetInfo(sideW-2, vh+2)
+		panel := stBox.Width(sideW).Height(vh+2).Padding(0, 1).Render(details)
+		body = lipgloss.JoinHorizontal(lipgloss.Top, body, " ", panel)
+	}
+	action := "Enter Exportar"
 	if len(m.selectedIDs) > 0 {
-		selCount = " " + stHTB.Render(fmt.Sprintf("[SEL:%d]", len(m.selectedIDs)))
+		action = fmt.Sprintf("Enter Exportar %d", len(m.selectedIDs))
+	} else if m.cursor >= 0 && m.cursor < len(m.rows) && m.rows[m.cursor].isHeader {
+		action = "Enter Área completa"
 	}
-
-	topHeader := m.renderDownloadSubnav(1, "  "+
-		stDim.Render(fmt.Sprintf("%s | %s", langTag, strings.Join(fmts, "+")))+flt+selCount)
-	tabsLine := strings.Join(tabParts, " ")
-
-	showSide := m.width >= 100
-	rightW := 0
-	if showSide {
-		rightW = min(38, max(32, m.width*33/100))
-	}
-	leftW := m.width - rightW - 4
-	if showSide {
-		leftW -= 2
-	}
-	if leftW < 46 {
-		leftW = 46
-	}
-
-	// Render scrollable module rows with area + difficulty + status badges
-	vh := m.listViewportHeight()
-	var listLines []string
-	end := min(len(m.rows), m.scrollOffset+vh)
-	// Fixed widths: ptr(1)+mark(1)+sp(1)+#id(4)+sp(1)+area(5)+sp(1)+diff(6)+sp(1)+sp(1)+badge(13) = 35
-	nameMax := max(16, leftW-36)
-
-	for i := m.scrollOffset; i < end; i++ {
-		r := m.rows[i]
-		isCur := i == m.cursor
-		var line string
-		if r.isHeader {
-			hdr := fmt.Sprintf("===[ %s ]=== [tot:%d open:%d local:%d] <Enter=dump>",
-				strings.ToUpper(r.area), r.areaTot, r.areaAvail, r.areaLocal)
-			hdr = Truncate(hdr, leftW-3)
-			if isCur {
-				line = stRowSel.Width(leftW).Render("> " + hdr)
-			} else {
-				line = areaStyle(r.area).Bold(true).Render("  " + hdr)
-			}
-		} else {
-			mod := r.mod
-			ptr := " "
-			if isCur {
-				ptr = ">"
-			}
-			mark := " "
-			if m.selectedIDs[moduleKey(mod)] {
-				mark = "+"
-			}
-			idStr := "  -"
-			if mod.ID > 0 {
-				idStr = fmt.Sprintf("%3d", mod.ID)
-			}
-			badge := m.moduleBadge(mod)
-			shortName := Truncate(mod.Name, nameMax)
-			paddedName := fmt.Sprintf("%-*s", nameMax, shortName)
-			if isCur {
-				plain := fmt.Sprintf("%s%s #%s %s %s %s %s",
-					ptr, mark, idStr, academy.AreaShortTag(mod.Area), difficultyPlain(mod.Difficulty), paddedName, badgePlain(mod, m.localMap[mod.Slug].Any()))
-				line = stRowSel.Width(leftW).Render(Truncate(plain, leftW))
-			} else {
-				line = fmt.Sprintf("%s%s %s %s %s %s %s",
-					stDim.Render(ptr),
-					stHTB.Render(mark),
-					stDim.Render("#"+idStr),
-					areaStyle(mod.Area).Render(academy.AreaShortTag(mod.Area)),
-					difficultyStyled(mod.Difficulty),
-					stText.Render(paddedName),
-					badge)
-			}
-		}
-		listLines = append(listLines, line)
-	}
-	for len(listLines) < vh {
-		listLines = append(listLines, "")
-	}
-
-	searchLine := m.searchInput.View()
-	if !m.searchActive {
-		if q := strings.TrimSpace(m.searchInput.Value()); q != "" {
-			searchLine = stHTB.Render("[/]") + " " + stBold.Render(q) + "  " + stDim.Render("(Esc: limpiar · /: editar)")
-		} else {
-			searchLine = stDim.Render("[/] Pulsa '/' para buscar por nombre, slug o ID...")
-		}
-	}
-
-	leftContent := strings.Join([]string{
-		searchLine,
-		stDim.Render(strings.Repeat("-", max(10, leftW))),
-		strings.Join(listLines, "\n"),
-	}, "\n")
-	leftPane := stBox.Width(leftW).Height(vh + 3).Render(leftContent)
-
-	var body string
-	if showSide {
-		rightPane := stBox.Width(rightW).Height(vh + 3).Render(m.renderTargetInfo(rightW - 2))
-		body = lipgloss.JoinHorizontal(lipgloss.Top, leftPane, " ", rightPane)
-	} else {
-		body = leftPane
-	}
-
-	footer1 := stDim.Render("[1/2/3/4] Modulos/Paths/Areas/Progreso  [/] Buscar  [Enter] Descargar  [o] Carpeta  [w] Web")
-	footer2 := stDim.Render("[F1-F6] Area  [d] Dificultad  [f] Estado  [Space] Multi  [r] Sync  [Esc] Menu")
+	primary := shortcuts(m.width, action, "? Ayuda", "Esc Volver", "Tab Marcar", "o Carpeta", "w Web")
+	secondary := shortcuts(m.width, "/ Buscar", "d Nivel", "f Estado", "g Agrupar", "r Actualizar", "Ctrl+E Ajustes")
 	if m.searchActive {
-		footer1 = stHTB.Render("[BUSQUEDA ACTIVA] ") + stDim.Render("Escribe para filtrar  [Up/Down] Mover  [Enter] Fijar  [Esc] Limpiar")
+		primary = shortcuts(m.width, "Enter Fijar", "Esc Limpiar", "↑↓ Mover")
+		secondary = stDim.Render(clip("Escribe para filtrar los módulos", m.width))
+	} else if m.statusMsg != "" {
+		secondary = stYellow.Render(clip(m.statusMsg, m.width))
 	}
-	if m.statusMsg != "" {
-		footer2 = stYellow.Render("[*] " + m.statusMsg)
-	}
-
-	return lipgloss.JoinVertical(lipgloss.Left, topHeader, tabsLine, body, footer1, footer2)
+	return strings.Join([]string{header, m.areaTabs().text, body, primary, secondary}, "\n")
 }
 
-func badgePlain(mod academy.Module, isLocal bool) string {
-	prog := ""
-	if mod.Progress >= 100 {
-		prog = " [100%]"
-	} else if mod.Progress > 0 {
-		prog = fmt.Sprintf(" [%d%%]", mod.Progress)
+// Use the same column budget for headings, regular rows and the cursor.
+func (m Model) moduleLine(width int, row *browserRow, styled bool) string {
+	if row != nil && row.isHeader {
+		stats := fmt.Sprintf("%d módulos · %d locales", row.areaTot, row.areaLocal)
+		if width >= 60 {
+			stats = fmt.Sprintf("%d módulos · %d disponibles · %d locales", row.areaTot, row.areaAvail, row.areaLocal)
+		}
+		return "  " + edges(row.area, stats, width-3)
 	}
-	if isLocal {
-		return "[LOCAL]" + prog
+	mark, id, area, diff, name, status, progress := " ", "ID", "Área", "Nivel", "Módulo", "Estado", "Avance"
+	if row != nil {
+		mod := row.mod
+		name, id = mod.Name, "—"
+		if mod.ID > 0 {
+			id = fmt.Sprintf("#%d", mod.ID)
+		}
+		if m.selectedIDs[moduleKey(mod)] {
+			mark = "+"
+		}
+		area = academy.AreaShortTag(mod.Area)
+		diff = difficultyPlain(mod.Difficulty)
+		status = moduleAccess(mod)
+		if m.localMap[mod.Slug].Any() {
+			status = "Local"
+		}
+		progress = "—"
+		if m.usedAuth || mod.Progress > 0 {
+			progress = fmt.Sprintf("%d%%", mod.Progress)
+		}
+		if styled {
+			mark = stHTB.Render(mark)
+			id = stDim.Render(id)
+			area = areaStyle(mod.Area).Render(area)
+			diff = difficultyStyled(mod.Difficulty)
+			name = stText.Render(clip(name, width))
+			switch status {
+			case "Local":
+				status = stHTB.Render(status)
+			case "Gratis":
+				status = stCyan.Render(status)
+			case "Abierto":
+				status = stGreen.Render(status)
+			default:
+				status = stDim.Render(status)
+			}
+		}
 	}
-	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
-		return "[OPEN]" + prog
+	left := " " + mark + " "
+	if width >= 48 {
+		left += cell(id, 5) + " "
 	}
-	if mod.CostCubes != nil && *mod.CostCubes == 0 {
-		return "[FREE]" + prog
+	if width >= 68 && !m.grouped {
+		left += cell(area, 5) + " "
 	}
-	if mod.CostCubes != nil {
-		return fmt.Sprintf("[%dc]", *mod.CostCubes)
+	if width >= 54 {
+		left += cell(diff, 6) + " "
 	}
-	return "[PUB]"
+	right := cell(status, 8) + fmt.Sprintf("%6s", progress)
+	return edges(left+name, right, width-1)
 }
 
-func (m Model) moduleBadge(mod academy.Module) string {
-	prog := ""
-	if mod.Progress >= 100 {
-		prog = " " + stGreen.Render("[100%]")
-	} else if mod.Progress > 0 {
-		prog = " " + stCyan.Render(fmt.Sprintf("[%d%%]", mod.Progress))
+func moduleAccess(mod academy.Module) string {
+	switch badge := academy.AccessBadge(mod); badge {
+	case "FREE":
+		return "Gratis"
+	case "?":
+		return "—"
+	default:
+		if academy.IsAvailable(mod) {
+			return "Abierto"
+		}
+		return badge
 	}
-	if m.localMap[mod.Slug].Any() {
-		return stHTB.Render("[LOCAL]") + prog
-	}
-	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
-		return stGreen.Render("[OPEN] ") + prog
-	}
-	if mod.CostCubes != nil && *mod.CostCubes == 0 {
-		return stYellow.Render("[FREE] ") + prog
-	}
-	if mod.CostCubes != nil {
-		return stDim.Render(fmt.Sprintf("[%dc]", *mod.CostCubes))
-	}
-	return stDim.Render("[PUB]  ")
 }
 
-func (m Model) renderTargetInfo(w int) string {
-	if w < 20 {
-		w = 20
-	}
-	sep := stDim.Render(strings.Repeat("-", w))
+func (m Model) renderTargetInfo(w, height int) string {
 	if m.cursor < 0 || m.cursor >= len(m.rows) {
-		return stHTB.Render("[ TARGET INFO ]") + "\n" + sep + "\n" + stDim.Render("No module selected.")
+		return stDim.Render("Sin módulo seleccionado")
 	}
 	row := m.rows[m.cursor]
+	var lines []string
 	if row.isHeader {
-		return strings.Join([]string{
-			stHTB.Render("[+] BULK DUMP :: " + strings.ToUpper(row.area)),
-			sep,
-			fmt.Sprintf("%s %d/%d avail (%d local)", stDim.Render("SCOPE :"), row.areaAvail, row.areaTot, row.areaLocal),
-			fmt.Sprintf("%s %s/%s/", stDim.Render("DIR   :"), config.ShortenHome(m.settings.OutputDir), row.area),
-			"",
-			stHTB.Render("[*] <Enter> / Double-Click:"),
-			"  Dump all open/free modules",
-			"  in " + row.area + " (parallel).",
-			"",
-			stDim.Render("Auto-unlock (0c): ") + boolStyled(m.settings.AutoUnlock),
-			stDim.Render("[-] Skips paid Cubes safely"),
-			stDim.Render("[*] Skips existing files"),
-			stDim.Render("[+] Out: .md, -embedded, .pdf"),
-		}, "\n")
-	}
-
-	mod := row.mod
-	art := m.localMap[mod.Slug]
-	diffFmt := stDim.Render("[----] " + mod.Difficulty)
-	switch mod.Difficulty {
-	case "Fundamental":
-		diffFmt = stGreen.Render("[#---] Fundamental")
-	case "Easy":
-		diffFmt = stHTB.Render("[##--] Easy")
-	case "Medium":
-		diffFmt = stYellow.Render("[###-] Medium")
-	case "Hard":
-		diffFmt = stRed.Render("[####] Hard")
-	}
-
-	accessFmt := stDim.Render("[*] PUBLIC")
-	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
-		accessFmt = stGreen.Render("[+] UNLOCKED")
-	} else if mod.CostCubes != nil && *mod.CostCubes == 0 {
-		accessFmt = stYellow.Render("[*] FREE (0c)")
-	} else if mod.CostCubes != nil {
-		accessFmt = stRed.Render(fmt.Sprintf("[-] LOCKED (%dc · skip)", *mod.CostCubes))
-	}
-
-	secTxt := ""
-	if mod.SectionsCount > 0 {
-		secTxt = fmt.Sprintf(" (%d/%d)", mod.CompletedSections, mod.SectionsCount)
-	}
-	progFmt := stHTB.Render(ProgressBar(float64(mod.Progress), 8)) +
-		fmt.Sprintf(" %d%%", mod.Progress) + stDim.Render(secTxt)
-
-	chk := func(ok bool) string {
-		if ok {
-			return stHTB.Render("[x] saved")
+		all := 0
+		for _, mod := range m.allModules {
+			if mod.Area == row.area {
+				all++
+			}
 		}
-		return stDim.Render("[ ] missing")
+		lines = []string{
+			stHTB.Render(row.area), rule(w),
+			edges("Área completa", fmt.Sprintf("%d módulos", all), w),
+			edges("En la lista", fmt.Sprint(row.areaTot), w),
+			edges("Disponibles", fmt.Sprint(row.areaAvail), w),
+			edges("Locales", fmt.Sprint(row.areaLocal), w), "",
+			stBold.Render("Exportación por área"),
+			"Se incluye toda el área,",
+			"incluso al usar filtros.", "",
+		}
+		lines = append(lines, strings.Split(m.exportPolicy(), "  ·  ")...)
+	} else {
+		mod := row.mod
+		art := m.localMap[mod.Slug]
+		saved := func(ok bool) string {
+			if ok {
+				return stHTB.Render("Guardado")
+			}
+			return stDim.Render("—")
+		}
+		lines = []string{
+			stHTB.Render(clip(mod.Name, w)), rule(w),
+			edges(areaStyle(mod.Area).Render(mod.Area), mod.Difficulty, w),
+			edges("Acceso", moduleAccess(mod), w),
+		}
+		if m.usedAuth || mod.Progress > 0 {
+			lines = append(lines, edges(stHTB.Render(ProgressBar(float64(mod.Progress), w-10)), fmt.Sprintf("%d%%", mod.Progress), w))
+		}
+		if mod.SectionsCount > 0 {
+			lines = append(lines, edges("Secciones", fmt.Sprintf("%d/%d", mod.CompletedSections, mod.SectionsCount), w))
+		}
+		lines = append(lines, "", stBold.Render("Archivos locales"),
+			edges("Markdown", saved(art.MD), w),
+			edges("Base64", saved(art.Embedded), w),
+			edges("PDF", saved(art.PDF), w), "")
+		if art.Dir != "" {
+			lines = append(lines, stDim.Render("Carpeta local"), config.ShortenHome(art.Dir))
+		} else {
+			lines = append(lines, stDim.Render("Directorio de salida"), config.ShortenHome(m.settings.OutputDir))
+		}
+		lines = append(lines, "", stDim.Render(strings.TrimPrefix(mod.PreviewURL, "https://")))
 	}
+	lines = lines[:min(height, len(lines))]
+	for i := range lines {
+		lines[i] = clip(lines[i], w)
+	}
+	return strings.Join(lines, "\n")
+}
 
-	idTxt := "-"
-	if mod.ID > 0 {
-		idTxt = fmt.Sprintf("#%d", mod.ID)
+func (m Model) renderBrowserHelp() string {
+	lines := []string{
+		stHTB.Render("Academy  /  Atajos del catálogo"),
+		"↑↓ / PgUp PgDn   Recorrer módulos",
+		"/                Buscar por nombre o ID",
+		"F1–F6            Cambiar de área",
+		"d / f / g        Nivel, estado, agrupar",
+		"Tab / Espacio    Marcar un módulo",
+		"Ctrl+A / Ctrl+D  Marcar lista / limpiar",
+		"Enter            Exportar selección,",
+		"                 módulo o área completa",
+		"o / w            Carpeta local / web",
+		"r / Ctrl+E       Actualizar / ajustes",
+		"Ctrl+L / Ctrl+P  Idioma / alternar PDF",
+		"1–4              Pestañas de Academy",
 	}
-	shortURL := strings.TrimPrefix(mod.PreviewURL, "https://")
-	areaDir := mod.Area
-	if areaDir == "" {
-		areaDir = "Other"
+	if m.height < len(lines)+1 {
+		lines = []string{
+			lines[0],
+			"↑↓ Mover · / Buscar · F1–F6 Área",
+			"d Nivel · f Estado · g Agrupar",
+			"Tab / Espacio   Marcar módulo",
+			"Ctrl+A / Ctrl+D Marcar lista / limpiar",
+			"Enter Exportar selección, módulo",
+			"      o área completa",
+			"o Carpeta · w Web · r Actualizar",
+			"Ctrl+E Ajustes · Ctrl+L Idioma",
+			"Ctrl+P Alternar PDF · 1–4 Pestañas",
+		}
 	}
-
-	return strings.Join([]string{
-		stHTB.Render(Truncate(mod.Name, w)),
-		sep,
-		fmt.Sprintf("%s %s  %s %s", stDim.Render("ID    :"), stBold.Render(idTxt), stDim.Render("AREA:"), stBold.Render(areaDir)),
-		fmt.Sprintf("%s %s", stDim.Render("LEVEL :"), diffFmt),
-		fmt.Sprintf("%s %s", stDim.Render("ACCESS:"), accessFmt),
-		fmt.Sprintf("%s %s", stDim.Render("PROG  :"), progFmt),
-		"",
-		stBold.Render("LOCAL ARTIFACTS"),
-		fmt.Sprintf("  .md + images : %s", chk(art.MD)),
-		fmt.Sprintf("  -embedded.md : %s", chk(art.Embedded)),
-		fmt.Sprintf("  .pdf         : %s", chk(art.PDF)),
-		"",
-		stDim.Render("DIR:"),
-		"  " + Truncate(config.ShortenHome(m.settings.OutputDir)+"/"+areaDir+"/", w-2),
-		"  " + Truncate(mod.Slug+"/", w-2),
-		stDim.Render("URL:"),
-		"  " + Truncate(shortURL, w-2),
-	}, "\n")
+	lines = lines[:min(len(lines), max(1, m.height-1))]
+	lines = append(lines, shortcuts(m.width, "Esc Cerrar ayuda"))
+	for i := range lines {
+		lines[i] = clip(lines[i], m.width)
+	}
+	return strings.Join(lines, "\n")
 }

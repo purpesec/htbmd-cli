@@ -9,21 +9,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// renderLabsSubnav renders the unified [ HTB LABS ] [1] Maquinas | [2] Writeups | [3] Progreso bar.
-func (m Model) renderLabsSubnav(active int, extra string) string {
-	tab := func(idx int, label string) string {
-		txt := fmt.Sprintf("[%d] %s", idx, label)
-		if idx == active {
-			return stTabOn.Render(txt)
-		}
-		return stTabOff.Render(" " + txt + " ")
-	}
-	return stCyan.Bold(true).Render("[ HTB LABS ]") + " " +
-		tab(1, "Maquinas") + " " +
-		tab(2, "Writeups") + " " +
-		tab(3, "Progreso") + extra
-}
-
 func osShortTag(osName string) string {
 	switch strings.ToLower(strings.TrimSpace(osName)) {
 	case "linux":
@@ -78,6 +63,12 @@ type labsCatTab struct {
 }
 
 func (m Model) labsCategoryTabs() []labsCatTab {
+	if m.width < 50 {
+		return []labsCatTab{{"", "F1"}, {"sp", "F2"}, {"active", "F3"}, {"retired", "F4"}}
+	}
+	if m.width < 76 {
+		return []labsCatTab{{"", "F1 Todas"}, {"sp", "F2 SP"}, {"active", "F3 Activas"}, {"retired", "F4 Ret."}}
+	}
 	all, sp, active, retired := m.labsScopeCounts()
 	return []labsCatTab{
 		{"", fmt.Sprintf("F1:Todas (%d)", all)},
@@ -87,32 +78,34 @@ func (m Model) labsCategoryTabs() []labsCatTab {
 	}
 }
 
-func (m Model) renderLabsCategoryBar(filterPills []string) string {
-	tabs := m.labsCategoryTabs()
-	var parts []string
-	for _, t := range tabs {
+func (m Model) labsCategoryBar() tabBar {
+	categories := m.labsCategoryTabs()
+	active := 1
+	labels := make([]string, len(categories))
+	for i, t := range categories {
+		labels[i] = t.label
 		if m.labsScope == t.scope {
-			parts = append(parts, stSubTabOn.Render(t.label))
-		} else {
-			parts = append(parts, stTabOff.Render(" "+t.label+" "))
+			active = i + 1
 		}
 	}
-	bar := strings.Join(parts, " ")
-	if len(filterPills) > 0 {
-		bar += "  " + stDim.Render("│") + " " + strings.Join(filterPills, " ")
+	bar := tabs("", labels, active, stSubTabOn)
+	if m.width < 50 {
+		bar.text += "  " + []string{"Todas", "Starting Point", "Activas", "Retiradas"}[active-1]
 	}
 	return bar
 }
 
+func (m Model) renderLabsCategoryBar(filterPills []string) string {
+	bar := m.labsCategoryBar().text
+	if len(filterPills) > 0 {
+		bar += "  " + stDim.Render("│") + " " + strings.Join(filterPills, " ")
+	}
+	return clip(bar, m.width)
+}
+
 func (m Model) detectLabsCatClick(x int) (string, bool) {
-	tabs := m.labsCategoryTabs()
-	pos := 0
-	for _, t := range tabs {
-		w := lipgloss.Width(t.label) + 2
-		if x >= pos && x < pos+w {
-			return t.scope, true
-		}
-		pos += w + 1
+	if idx := m.labsCategoryBar().hit(x); idx > 0 {
+		return m.labsCategoryTabs()[idx-1].scope, true
 	}
 	return "", false
 }
@@ -160,17 +153,14 @@ func (m Model) renderLabsMachines() string {
 	catBar := m.renderLabsCategoryBar(pills)
 
 	if m.labsLoading {
-		return header + "\n" + catBar + "\n\n  " + m.spin.View() + " Cargando Starting Point + maquinas HTB Labs..."
+		return header + "\n" + catBar + "\n\n  " + m.spin.View() + " Cargando máquinas…"
 	}
 
 	rightW := m.labsMachinesSidebarWidth()
 	showSide := rightW > 0
 	leftW := m.labsMachinesListWidth()
 
-	vh := max(6, m.height-11)
-	if m.wuEditingStep != 0 {
-		vh = max(4, vh-5)
-	}
+	vh := m.labsListHeight()
 
 	// Fixed row columns: ptr(2)+state(5)+sp(1)+os(5)+sp(1)+diff(6)+sp(1)+name(nameMax)+sp(1)+badges(16) = 38 + nameMax
 	nameMax := max(14, leftW-40)
@@ -205,42 +195,48 @@ func (m Model) renderLabsMachines() string {
 			bPlainParts = append(bPlainParts, "[YT]")
 			bStyledParts = append(bStyledParts, stRed.Render("[YT]"))
 		}
-		namePad := fmt.Sprintf("%-*s", nameMax, Truncate(mc.Name, nameMax))
+		namePad := cell(mc.Name, nameMax)
 
-		if isCur {
-			plain := fmt.Sprintf("> %s %s %s %s %s",
+		if leftW < 54 {
+			entry := edges(" "+mc.Name, osShortTag(mc.OS)+" "+difficultyPlain(mc.Difficulty), leftW-2)
+			if isCur {
+				listLines = append(listLines, stRowSel.Render("›"+entry+" "))
+			} else {
+				listLines = append(listLines, " "+entry)
+			}
+		} else if isCur {
+			plain := fmt.Sprintf("› %s %s %s %s %s",
 				stPlain, osShortTag(mc.OS), difficultyPlain(mc.Difficulty), namePad, strings.Join(bPlainParts, ""))
-			listLines = append(listLines, stRowSel.Width(leftW).Render(Truncate(plain, leftW)))
+			listLines = append(listLines, stRowSel.Render(cell(plain, leftW)))
 		} else {
 			listLines = append(listLines, fmt.Sprintf("  %s %s %s %s %s",
 				stStyled, osStyledTag(mc.OS), difficultyStyled(mc.Difficulty), stText.Render(namePad), strings.Join(bStyledParts, "")))
 		}
 	}
 	if len(m.labsFiltered) == 0 {
-		listLines = append(listLines, "", "  "+stDim.Render("Sin maquinas con los filtros actuales."))
+		listLines = append(listLines, stDim.Render(" Sin máquinas con estos filtros."))
 	}
 	for len(listLines) < vh {
 		listLines = append(listLines, "")
 	}
 
-	searchLine := m.labsSearch.View()
-	if !m.labsSearchActive {
-		if q := strings.TrimSpace(m.labsSearch.Value()); q != "" {
-			searchLine = stHTB.Render("[/]") + " " + stBold.Render(q) + "  " + stDim.Render("(Esc: limpiar · /: editar)")
-		} else {
-			searchLine = stDim.Render("[/] Pulsa '/' para buscar maquina, Tier, SO, dificultad o tag...")
-		}
+	for i := range listLines {
+		listLines[i] = clip(listLines[i], leftW)
 	}
-
-	leftBox := stBox.Width(leftW).Height(vh + 3).Render(strings.Join([]string{
-		searchLine,
-		stDim.Render(strings.Repeat("-", max(10, leftW))),
+	leftBox := stBox.Width(leftW).Height(vh + 2).Render(strings.Join([]string{
+		searchLine(m.labsSearch, m.labsSearchActive, "Buscar máquina, SO o etiqueta", "", leftW),
+		rule(leftW),
 		strings.Join(listLines, "\n"),
 	}, "\n"))
 
 	var body string
 	if showSide {
-		rightBox := stBox.Width(rightW).Height(vh+3).Padding(0, 1).Render(m.renderMachineCard(rightW - 4))
+		card := strings.Split(m.renderMachineCard(rightW-2), "\n")
+		card = card[:min(len(card), vh+2)]
+		for i := range card {
+			card[i] = clip(card[i], rightW-2)
+		}
+		rightBox := stBox.Width(rightW).Height(vh+2).Padding(0, 1).Render(strings.Join(card, "\n"))
 		body = lipgloss.JoinHorizontal(lipgloss.Top, leftBox, " ", rightBox)
 	} else {
 		body = leftBox
@@ -248,7 +244,7 @@ func (m Model) renderLabsMachines() string {
 
 	parts := []string{header, catBar, body}
 	if m.wuEditingStep != 0 {
-		parts = append(parts, m.renderWriteupEditorBox(max(60, m.width-4)))
+		parts = append(parts, m.renderWriteupEditorBox(m.width-2))
 	} else {
 		footerW := max(40, m.width-2)
 		footer1 := renderShortcutLine("ACCIONES", [][2]string{
@@ -284,18 +280,16 @@ func (m Model) renderLabsMachines() string {
 func renderShortcutLine(group string, items [][2]string, maxW int) string {
 	var parts []string
 	for _, it := range items {
-		keyStyle := stCyan
-		if it[0] == "[Enter]" {
-			keyStyle = stHTB
-		}
-		parts = append(parts, keyStyle.Render(it[0])+" "+stDim.Render(it[1]))
+		parts = append(parts, strings.Trim(it[0], "[]")+" "+it[1])
 	}
-	line := " " + stBold.Render(fmt.Sprintf("%-9s", group)) + " " + strings.Join(parts, stDim.Render("  ·  "))
-	return lipgloss.NewStyle().MaxWidth(max(20, maxW)).Render(line)
+	if maxW < 86 {
+		return shortcuts(maxW, parts...)
+	}
+	return stBold.Render(cell(group, 11)) + shortcuts(maxW-11, parts...)
 }
 
 func (m Model) labsMachinesSidebarWidth() int {
-	if m.width < 100 {
+	if m.width < 100 || m.height < 24 || m.wuEditingStep != 0 {
 		return 0
 	}
 	return min(44, max(36, m.width*36/100))
@@ -304,9 +298,9 @@ func (m Model) labsMachinesSidebarWidth() int {
 func (m Model) labsMachinesListWidth() int {
 	right := m.labsMachinesSidebarWidth()
 	if right == 0 {
-		return max(48, m.width-4)
+		return max(1, m.width-2)
 	}
-	return max(48, m.width-right-6)
+	return m.width - right - 5
 }
 
 func cardSectionHeader(title, shortcut string, w int) []string {

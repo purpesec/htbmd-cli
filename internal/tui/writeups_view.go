@@ -18,20 +18,17 @@ func (m Model) renderWriteupEditorBox(w int) string {
 		stepTitle = fmt.Sprintf("Paso 3/3 · Tecnicas / Tags (separadas por coma) para %s:", m.wuDraft.MachineName)
 	}
 	content := strings.Join([]string{
-		stHTB.Render(stepTitle),
-		m.wuInput.View(),
-		stDim.Render("[Enter] Siguiente / Guardar   [Esc] Cancelar"),
+		stHTB.Render(clip(stepTitle, w-2)),
+		clip(m.wuInput.View(), w-2),
+		shortcuts(w-2, "Enter Continuar", "Esc Cancelar"),
 	}, "\n")
 	return stBoxHTB.Width(w).Padding(0, 1).Render(content)
 }
 
 func (m Model) renderLabsWriteups() string {
-	w := max(72, m.width-4)
-	innerW := w - 4
-	vh := max(6, m.height-11)
-	if m.wuEditingStep != 0 {
-		vh = max(4, vh-5)
-	}
+	w := max(1, m.width-2)
+	innerW := max(1, w-2)
+	vh := m.labsListHeight()
 
 	syncPill := ""
 	if m.labsBgSyncing {
@@ -40,39 +37,30 @@ func (m Model) renderLabsWriteups() string {
 	header := m.renderLabsSubnav(2, "  "+stCyan.Render(fmt.Sprintf("%d writeups", len(m.wuList)))+
 		syncPill+"  "+stDim.Render("[e] Exportar PORTFOLIO.md"))
 
-	searchLine := m.wuSearch.View()
-	if !m.wuSearchActive {
-		if q := strings.TrimSpace(m.wuSearch.Value()); q != "" {
-			searchLine = stHTB.Render("[/]") + " " + stBold.Render(q) + "  " + stDim.Render("(Esc: limpiar · /: editar)")
-		} else {
-			searchLine = stDim.Render("[/] Pulsa '/' para buscar writeup por maquina, SO, nivel o tag...")
-		}
-	}
-
 	// Columns: ptr(2)+name(16)+sp(1)+os(5)+sp(1)+diff(6)+sp(1)+tags(tagsW)+sp(1)+wu(7)+sp(1)+yt(4)+sp(1)+date(10) = 56 + tagsW
 	tagsW := max(14, innerW-58)
 	colHdr := fmt.Sprintf("  %-16s %-5s %-6s %-*s %-7s %-4s %10s",
 		"MAQUINA", "SO", "LEVEL", tagsW, "TAGS / TECNICAS", "WRITEUP", "YT", "FECHA")
 
 	var rows []string
-	rows = append(rows, searchLine)
-	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
-	rows = append(rows, stDim.Render(Truncate(colHdr, innerW)))
-	rows = append(rows, stDim.Render("  "+strings.Repeat("-", max(20, innerW-2))))
+	if innerW < 72 {
+		colHdr = edges("  Máquina", "Fuente   Vídeo", innerW-1)
+	}
+	rows = append(rows, searchLine(m.wuSearch, m.wuSearchActive, "Buscar writeup o etiqueta", "", innerW))
+	rows = append(rows, stDim.Render(clip(colHdr, innerW)), rule(innerW))
 
 	if len(m.wuList) == 0 {
-		rows = append(rows, "")
 		if strings.TrimSpace(m.wuSearch.Value()) != "" {
-			rows = append(rows, "  "+stDim.Render("Sin writeups que coincidan con la busqueda."))
+			rows = append(rows, stDim.Render("Sin coincidencias."))
 		} else {
-			rows = append(rows, "  "+stYellow.Render("[*] Inicia sesion o sincroniza maquinas en [1] Maquinas para cargar los writeups oficiales HTB."))
+			rows = append(rows, stYellow.Render("Sin writeups. Sincroniza en [1]."))
 		}
 	} else {
 		end := min(len(m.wuList), m.wuScroll+vh)
 		for i := m.wuScroll; i < end; i++ {
 			e := m.wuList[i]
-			namePad := fmt.Sprintf("%-16s", Truncate(e.MachineName, 16))
-			tagsPad := fmt.Sprintf("%-*s", tagsW, Truncate(strings.Join(e.Tags, ", "), tagsW))
+			namePad := cell(e.MachineName, 16)
+			tagsPad := cell(strings.Join(e.Tags, ", "), tagsW)
 			blgPlain := "   -   "
 			blgStyled := stDim.Render(blgPlain)
 			if e.BlogURL != "" {
@@ -90,10 +78,17 @@ func (m Model) renderLabsWriteups() string {
 				ytPlain = "[YT]"
 				ytStyled = stRed.Render(ytPlain)
 			}
-			if i == m.wuCursor {
-				plain := fmt.Sprintf("> %s %s %s %s %s %s %10s",
+			if innerW < 72 {
+				entry := edges(" "+e.MachineName, blgPlain+"   "+ytPlain, innerW-2)
+				if i == m.wuCursor {
+					rows = append(rows, stRowSel.Render("›"+entry+" "))
+				} else {
+					rows = append(rows, " "+entry)
+				}
+			} else if i == m.wuCursor {
+				plain := fmt.Sprintf("› %s %s %s %s %s %s %10s",
 					namePad, osShortTag(e.OS), difficultyPlain(e.Difficulty), tagsPad, blgPlain, ytPlain, e.UpdatedAt)
-				rows = append(rows, stRowSel.Width(innerW).Render(Truncate(plain, innerW)))
+				rows = append(rows, stRowSel.Render(cell(plain, innerW)))
 			} else {
 				rows = append(rows, fmt.Sprintf("  %s %s %s %s %s %s %s",
 					stBold.Render(namePad), osStyledTag(e.OS), difficultyStyled(e.Difficulty),
@@ -101,7 +96,10 @@ func (m Model) renderLabsWriteups() string {
 			}
 		}
 	}
-	for len(rows) < vh+4 {
+	for i := range rows {
+		rows[i] = clip(rows[i], innerW)
+	}
+	for len(rows) < vh+3 {
 		rows = append(rows, "")
 	}
 

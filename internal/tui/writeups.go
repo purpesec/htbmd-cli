@@ -118,16 +118,7 @@ func (m *Model) rebuildWriteupsList() {
 	if m.wuCursor >= len(m.wuList) {
 		m.wuCursor = max(0, len(m.wuList)-1)
 	}
-	vh := max(6, m.height-11)
-	if m.wuCursor < m.wuScroll {
-		m.wuScroll = m.wuCursor
-	}
-	if m.wuCursor >= m.wuScroll+vh {
-		m.wuScroll = m.wuCursor - vh + 1
-	}
-	if m.wuScroll < 0 {
-		m.wuScroll = 0
-	}
+	m.wuScroll = visibleOffset(m.wuScroll, m.wuCursor, m.labsListHeight())
 }
 
 func (m *Model) beginWriteupEdit(mc labs.Machine) {
@@ -301,11 +292,11 @@ func (m Model) updateLabsWriteupsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "pgup":
-		m.wuCursor = max(0, m.wuCursor-max(6, m.height-11))
+		m.wuCursor = max(0, m.wuCursor-m.labsListHeight())
 		m.rebuildWriteupsList()
 		return m, nil
 	case "pgdown":
-		m.wuCursor = min(max(0, len(m.wuList)-1), m.wuCursor+max(6, m.height-11))
+		m.wuCursor = min(max(0, len(m.wuList)-1), m.wuCursor+m.labsListHeight())
 		m.rebuildWriteupsList()
 		return m, nil
 	case "l", "enter":

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -23,28 +22,13 @@ const (
 	viewDownload
 )
 
-// detectDownloadNavClick maps X coordinates on Y=0 ("[ HTB ACADEMY ] [1] Modulos [2] Paths [3] Areas [4] Progreso") to tab 1..4.
-func detectDownloadNavClick(x int) int {
-	switch {
-	case x >= 16 && x <= 30:
-		return 1
-	case x >= 31 && x <= 44:
-		return 2
-	case x >= 45 && x <= 57:
-		return 3
-	case x >= 58 && x <= 74:
-		return 4
-	default:
-		return 0
-	}
-}
-
 // switchDownloadTab switches cleanly between [1] Modulos, [2] Paths, [3] Areas, and [4] Progreso Academy.
 func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 	m.searchActive = false
 	m.searchInput.Blur()
 	m.pathSearchActive = false
 	m.pathSearch.Blur()
+	m.lastClickIdx = -1
 
 	switch tab {
 	case 1: // Modulos
@@ -52,8 +36,8 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 
 	case 2: // Paths
 		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.statusMsg = "Inicia sesion primero (Menu -> [1] Login SSO) para ver Paths."
-			m.homeNotice = "[!] Inicia sesion primero ([1] Login SSO) para ver Paths."
+			m.statusMsg = "Para ver rutas: Esc → [1] Iniciar sesión"
+			m.homeNotice = "Para ver rutas, pulsa [1] Iniciar sesión."
 			return m, nil
 		}
 		m.screen = viewPaths
@@ -71,7 +55,7 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 
 	case 4: // Progreso Academy
 		if strings.TrimSpace(m.settings.Cookies) == "" {
-			m.statusMsg = "Inicia sesion primero (Menu -> [1] Login SSO) para ver tu progreso Academy."
+			m.statusMsg = "Para ver progreso: Esc → [1] Iniciar sesión"
 			return m, nil
 		}
 		return m.startStats("academy")
@@ -94,6 +78,9 @@ func (m *Model) exitAcademyToReturnScreen() {
 }
 
 func (m Model) View() string {
+	if m.tooSmall() {
+		return clip("Amplía a 40×12 · Esc volver", m.width)
+	}
 	switch m.screen {
 	case viewHome:
 		return m.renderHome()
@@ -120,20 +107,4 @@ func (m Model) View() string {
 	default:
 		return ""
 	}
-}
-
-// renderDownloadSubnav renders the unified [ HTB ACADEMY ] [1] Modulos | [2] Paths | [3] Areas | [4] Progreso bar.
-func (m Model) renderDownloadSubnav(active int, extra string) string {
-	tab := func(idx int, label string) string {
-		txt := fmt.Sprintf("[%d] %s", idx, label)
-		if idx == active {
-			return stTabOn.Render(txt)
-		}
-		return stTabOff.Render(" " + txt + " ")
-	}
-	return stHTB.Render("[ HTB ACADEMY ]") + " " +
-		tab(1, "Modulos") + " " +
-		tab(2, "Paths") + " " +
-		tab(3, "Areas") + " " +
-		tab(4, "Progreso") + extra
 }

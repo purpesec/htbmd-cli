@@ -9,8 +9,8 @@ Herramienta **CLI / TUI multiplataforma** escrita en Go para **Hack The Box Acad
 - **TUI interactiva nativa** (Bubble Tea + Lipgloss, tema HTB `#9fef00`):
   - Navegación por teclado y ratón (scroll, clic, doble clic) en Windows Terminal, PowerShell, Linux y macOS.
   - Pestañas por área en tiempo real: `F1:ALL` `F2:OFF` `F3:DEF` `F4:GEN` `F5:PUR` `F6:LD` (**LetsDefend**).
-  - Búsqueda difusa en vivo por nombre, slug o ID, con insignias `[LOCAL]` y `%` de progreso.
-  - Tarjeta lateral `[ TARGET INFO ]` con progreso, estado, artefactos locales y ruta exacta.
+  - Búsqueda en vivo por nombre, slug o ID, con estado local y porcentaje de progreso.
+  - Panel lateral con acceso, progreso, archivos disponibles y carpeta local.
   - Selección múltiple (`Tab`, `Ctrl-A`) y descarga masiva por área (`Enter` sobre cabecera de área).
 - **Selector y descarga de Paths (`Ctrl-B`)**: filtra certificaciones (`CJCA`, `CDSA`, `CPTS`, `CWEE`...) y descarga el Path completo en paralelo.
 - **SearchSploit por puerto (`[s]`)**: en la tarjeta de automatización de una máquina, tras enumerar, busca exploits en Exploit-DB para cada servicio observado (redis, ssh, httpd...), fusiona las coincidencias por versión y producto, y marca con `P` las que declaran el mismo puerto.
@@ -64,10 +64,17 @@ htbmd
 
 En la primera ejecución el menú destaca `[1]` para iniciar sesión. Para introducir la cookie manualmente, abre `[4] Configuración` y elige `[2]`. El token de Labs se edita con `[9]`.
 
+La interfaz se adapta desde **40 columnas × 12 filas**. En terminales amplias, Inicio muestra el inventario local y el catálogo añade un panel de detalle. `›` indica la fila actual, `+` una selección y los corchetes la pestaña activa, incluso con `NO_COLOR=1`. El estado de las credenciales en Inicio indica si están configuradas; la sesión se comprueba al consultar HTB.
+
+En Academy puedes usar los números o hacer clic en las pestañas. En el catálogo, un clic selecciona una fila y un doble clic equivale a `Enter`. **Sobre el encabezado de un área, `Enter` exporta el área completa**, aunque haya filtros. Si has marcado módulos, la selección tiene prioridad.
+
 | Atajo | Acción |
 |---|---|
+| `?` | Mostrar u ocultar los atajos del catálogo sin perder la selección |
+| `/` | Buscar por nombre, slug o ID; `Enter` fija la búsqueda y `Esc` la limpia |
 | `F1` – `F6` | Filtrar por área (`ALL`, `OFF`, `DEF`, `GEN`, `PUR`, `LD`) |
-| `Tab` / `Ctrl-A` | Seleccionar módulos / seleccionar todos los visibles |
+| `Tab` o `Espacio` | Marcar o desmarcar el módulo actual |
+| `Ctrl-A` / `Ctrl-D` | Marcar todos los resultados filtrados / limpiar la selección |
 | `Enter` | Exportar selección, módulo actual o área completa |
 | `Ctrl-B` | Abrir selector de **Paths** (CJCA, CDSA, CPTS...) |
 | `Ctrl-T` | Ver dashboard de progreso **Academy / Labs** |

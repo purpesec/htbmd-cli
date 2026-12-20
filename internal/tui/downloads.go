@@ -53,7 +53,7 @@ type dlEventMsg struct {
 func (m Model) startAreaBulkExport(area string) (tea.Model, tea.Cmd) {
 	title := "AREA: " + strings.ToUpper(area)
 	if area == "ALL" {
-		title = "ALL AREAS"
+		title = "Todas las áreas"
 	}
 	return m.downloadModules(title, academy.FilterByArea(m.allModules, area))
 }
@@ -67,7 +67,7 @@ func (m Model) triggerBrowserEnter() (tea.Model, tea.Cmd) {
 			}
 		}
 		m.selectedIDs = make(map[string]bool)
-		return m.downloadModules(fmt.Sprintf("SELECTED (%d modules)", len(modules)), modules)
+		return m.downloadModules(fmt.Sprintf("Selección de %d módulos", len(modules)), modules)
 	}
 	if m.cursor < 0 || m.cursor >= len(m.rows) {
 		return m, nil
@@ -195,7 +195,7 @@ func (m *downloadModel) addDownloadEvent(ev export.Event, height int) {
 		row.kind, row.errMsg = "ERR", ev.Err.Error()
 	}
 	m.dlRows = append(m.dlRows, row)
-	m.dlScroll = max(0, len(m.dlRows)-max(5, height-14))
+	m.dlScroll = max(0, len(m.dlRows)-downloadRows(height))
 }
 
 type dlLogRow struct {
@@ -249,7 +249,7 @@ func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "down", "j":
-		vis := max(5, m.height-14)
+		vis := downloadRows(m.height)
 		if m.dlScroll < max(0, len(m.dlRows)-vis) {
 			m.dlScroll++
 		}
@@ -268,7 +268,7 @@ func (m Model) updateDownloadKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if !m.dlRunning {
 			if m.dlAuthFailed {
 				m.screen = viewConfig
-				m.cfgNotice = "[!] Session expired (HTTP 401). Press [1] for Browser Login or [2] to paste a cookie."
+				m.cfgNotice = "Sesión caducada. [1] SSO o [2] cookie."
 				return m, nil
 			}
 			m.screen = m.dlOrigin

@@ -315,20 +315,6 @@ func (m Model) switchLabsTab(tab int) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// detectLabsNavClick maps X coordinates on Y=0 ("[ HTB LABS ] [1] Maquinas [2] Writeups [3] Progreso") to tab 1..3.
-func detectLabsNavClick(x int) int {
-	switch {
-	case x >= 13 && x <= 26:
-		return 1
-	case x >= 28 && x <= 41:
-		return 2
-	case x >= 43 && x <= 57:
-		return 3
-	default:
-		return 0
-	}
-}
-
 func (m Model) matchesLabsNonScopeFilters(mc labs.Machine, q string) bool {
 	if m.labsDiff != "" && !strings.EqualFold(mc.Difficulty, m.labsDiff) {
 		return false
@@ -408,17 +394,15 @@ func (m *Model) rebuildLabsMachines() {
 	m.clampLabsScroll()
 }
 
+func (m Model) labsListHeight() int {
+	if m.wuEditingStep != 0 {
+		return max(1, m.height-11)
+	}
+	return max(1, m.height-8)
+}
+
 func (m *Model) clampLabsScroll() {
-	vh := max(6, m.height-11)
-	if m.labsCursor < m.labsScroll {
-		m.labsScroll = m.labsCursor
-	}
-	if m.labsCursor >= m.labsScroll+vh {
-		m.labsScroll = m.labsCursor - vh + 1
-	}
-	if m.labsScroll < 0 {
-		m.labsScroll = 0
-	}
+	m.labsScroll = visibleOffset(m.labsScroll, m.labsCursor, m.labsListHeight())
 }
 
 func (m Model) updateLabsMachinesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -500,11 +484,11 @@ func (m Model) updateLabsMachinesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.ensureCurrentMachineIntelCmd()
 	case "pgup":
-		m.labsCursor = max(0, m.labsCursor-max(6, m.height-11))
+		m.labsCursor = max(0, m.labsCursor-m.labsListHeight())
 		m.clampLabsScroll()
 		return m, m.ensureCurrentMachineIntelCmd()
 	case "pgdown":
-		m.labsCursor = min(max(0, len(m.labsFiltered)-1), m.labsCursor+max(6, m.height-11))
+		m.labsCursor = min(max(0, len(m.labsFiltered)-1), m.labsCursor+m.labsListHeight())
 		m.clampLabsScroll()
 		return m, m.ensureCurrentMachineIntelCmd()
 	case "f1":
