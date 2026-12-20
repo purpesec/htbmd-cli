@@ -98,6 +98,8 @@ func Run(args []string, version string) int {
 
 	// Apply explicit CLI overrides over .env settings.
 	settings.AutoUnlock = *autoUnlockFlag
+	settings.RefreshExisting = !*skipExistingFlag
+	settings.FlatOutput = !*organizeFlag
 	if setFlags["c"] {
 		if norm, _, err := config.NormalizeCookieInput(*cookieFlag); err == nil {
 			settings.Cookies = norm
@@ -187,8 +189,6 @@ func Run(args []string, version string) int {
 
 	opts := export.Options(settings)
 	opts.RequirePDF = setFlags["pdf"] && settings.GeneratePDF
-	opts.SkipExisting = *skipExistingFlag
-	opts.OrganizeByArea = *organizeFlag
 
 	if *downloadAreaFlag != "" {
 		return runDownloadAreaCLI(pubClient, authClient, *downloadAreaFlag, *publicFlag, opts, settings.Workers)

@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/config"
@@ -22,10 +21,7 @@ const (
 	maxAPIInflight = 6
 )
 
-var (
-	apiSem   = make(chan struct{}, maxAPIInflight)
-	unlockMu sync.Mutex
-)
+var apiSem = make(chan struct{}, maxAPIInflight)
 
 type userAgentTransport struct {
 	Transport http.RoundTripper
@@ -124,41 +120,16 @@ func getJSONContext(ctx context.Context, client *http.Client, apiURL, refererURL
 			continue
 		}
 
-		switch resp.StatusCode {
-		case http.StatusOK:
-			decodeErr := json.NewDecoder(resp.Body).Decode(result)
-			resp.Body.Close()
-			<-apiSem
-			if decodeErr != nil {
-				return fmt.Errorf("HTB Academy did not return valid JSON for %s: %w", resource, decodeErr)
-			}
-			return nil
-		case http.StatusUnauthorized:
-			resp.Body.Close()
-			<-apiSem
-			return &HTTPStatusError{
-				StatusCode: http.StatusUnauthorized,
-				Resource:   resource,
-				Message:    "HTTP 401: HTB Academy rejected the session. Update HTB_COOKIES via Ctrl-E.",
-			}
-		case http.StatusForbidden:
-			resp.Body.Close()
-			<-apiSem
-			return &HTTPStatusError{
-				StatusCode: http.StatusForbidden,
-				Resource:   resource,
-				Message:    fmt.Sprintf("HTTP 403: HTB Academy denied access to %s. Module may be locked or require Cubes.", resource),
-			}
-		default:
-			code := resp.StatusCode
-			resp.Body.Close()
-			<-apiSem
-			return &HTTPStatusError{
-				StatusCode: code,
-				Resource:   resource,
-				Message:    fmt.Sprintf("could not fetch %s from HTB Academy (HTTP %d)", resource, code),
-			}
+		// Only a retry continues the loop. Release the slot after reading the body.
+		defer func() { <-apiSem }()
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return apiStatusError(resp.StatusCode, resource)
 		}
+		if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+			return fmt.Errorf("HTB Academy did not return valid JSON for %s: %w", resource, err)
+		}
+		return nil
 	}
 	return fmt.Errorf("could not fetch %s from HTB Academy after retries", resource)
 }

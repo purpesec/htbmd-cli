@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
+
+var unlockMu sync.Mutex
 
 func readXSRFToken(client *http.Client, baseURL string) string {
 	if client.Jar == nil {
@@ -90,12 +93,8 @@ func unlockModule(ctx context.Context, client *http.Client, baseURL, moduleID st
 			token = refreshCSRFCookie(ctx, client, base)
 			continue
 		}
-		if resp.StatusCode == http.StatusUnauthorized {
-			return &HTTPStatusError{
-				StatusCode: http.StatusUnauthorized,
-				Resource:   "module unlock",
-				Message:    "HTTP 401: HTB Academy rejected the session while unlocking module.",
-			}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusTooManyRequests {
+			return apiStatusError(resp.StatusCode, "module unlock")
 		}
 		var payload struct {
 			Message string `json:"message"`

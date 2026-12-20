@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 //go:embed catalog_writeups.json
@@ -131,7 +132,7 @@ func FetchCreatorCatalogFromURL(ctx context.Context, rawURL, cachePath string) (
 	}
 	if cachePath != "" {
 		_ = os.MkdirAll(filepath.Dir(cachePath), 0o700)
-		_ = os.WriteFile(cachePath, raw, 0o600)
+		_ = storage.WriteFile(cachePath, raw)
 	}
 	return cat, nil
 }

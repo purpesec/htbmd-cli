@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -47,13 +46,8 @@ func runProgressCLI(settings config.Settings, scope string, asJSON bool) int {
 		tui.RenderLabsDashboard(os.Stdout, *out.Labs)
 	}
 
-	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(out); err != nil {
-			fmt.Fprintln(os.Stderr, "Error writing progress:", err)
-			return 1
-		}
+	if asJSON && printJSON(out) != 0 {
+		return 1
 	}
 	return exitCode
 }

@@ -25,7 +25,10 @@ type Settings struct {
 	GeneratePDF bool
 	OutputDir   string
 	Workers     int
-	AutoUnlock  bool // Runtime opt-in only; never persisted.
+	// Runtime export overrides; never persisted.
+	AutoUnlock      bool
+	RefreshExisting bool
+	FlatOutput      bool
 	// Automatically discovered project files are read-only. Only -env opts
 	// into modifying one; never persist inherited credentials into a project.
 	localOverride bool

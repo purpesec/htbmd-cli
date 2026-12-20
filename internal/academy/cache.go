@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 type catalogueCache struct {
@@ -73,17 +74,5 @@ func SaveCatalogueCacheTo(path string, modules []Module, usedAuth bool, sessionK
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".catalogue-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(payload); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return storage.WriteFile(path, payload)
 }

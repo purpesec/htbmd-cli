@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -32,10 +31,7 @@ func runListPathsCLI(settings config.Settings, asJSON, asTSV bool) int {
 	}
 
 	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(paths)
-		return 0
+		return printJSON(paths)
 	}
 	if asTSV {
 		for _, p := range paths {
@@ -102,10 +98,7 @@ func runListOrFindCLI(settings config.Settings, query, area string, grouped, onl
 	}
 
 	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(mods)
-		return 0
+		return printJSON(mods)
 	}
 
 	localMap := markdown.ScanLocalDownloads(settings.OutputDir)

@@ -61,7 +61,7 @@ func Options(s config.Settings) academy.ExportOptions {
 	return academy.ExportOptions{
 		Lang: s.Lang, LocalImages: s.LocalImages, EmbedImages: s.EmbedImages,
 		GeneratePDF: s.GeneratePDF, AutoUnlock: s.AutoUnlock,
-		SkipExisting: true, OutputRoot: s.OutputDir, OrganizeByArea: true,
+		SkipExisting: !s.RefreshExisting, OutputRoot: s.OutputDir, OrganizeByArea: !s.FlatOutput,
 	}
 }
 

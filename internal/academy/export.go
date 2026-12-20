@@ -165,28 +165,14 @@ func exportModule(ctx context.Context, client *http.Client, baseURL string, modu
 			srcMD = embeddedFile
 		}
 		if rawMD, readErr := os.ReadFile(srcMD); readErr == nil {
-			setStage("pdf")
-			engine, pdfErr := markdown.ConvertToPDFContext(ctx, title, string(rawMD), targetDir, pdfFile)
-			if pdfErr != nil {
-				if err := ctx.Err(); err != nil {
-					return res, err
-				}
-				res.PDFPath = ""
-				res.PDFWarning = pdfErr.Error()
-				if opts.RequirePDF {
-					return res, pdfErr
-				}
-			} else {
-				res.PDFEngine = engine
-			}
-			return res, nil
+			return res.renderPDF(ctx, opts, string(rawMD))
 		}
 	}
 
 	if isModuleLocked(meta) {
 		if !meta.CubesToUnlock.free() {
 			if meta.CubesToUnlock.value == nil {
-				return res, fmt.Errorf("module %s has no confirmed price; unlock it manually", module.ID)
+				return res, fmt.Errorf("module %s has %w; unlock it manually", module.ID, ErrUnknownPrice)
 			}
 			return res, &ErrModuleLockedPaid{ModuleID: module.ID, ModuleName: meta.Name, Cubes: *meta.CubesToUnlock.value}
 		}
@@ -216,7 +202,7 @@ func exportModule(ctx context.Context, client *http.Client, baseURL string, modu
 		return res, err
 	}
 	if len(sections) == 0 {
-		return res, fmt.Errorf("module %q (ID %s) returned no sections", meta.Name, module.ID)
+		return res, fmt.Errorf("%w: module %q (ID %s) returned no sections", ErrIncomplete, meta.Name, module.ID)
 	}
 	res.SectionCount = len(sections)
 
@@ -285,7 +271,7 @@ func exportModule(ctx context.Context, client *http.Client, baseURL string, modu
 		}
 	}
 	if !hasContent {
-		return res, fmt.Errorf("module %s returned only empty sections", module.ID)
+		return res, fmt.Errorf("%w: module %s returned only empty sections", ErrIncomplete, module.ID)
 	}
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return res, fmt.Errorf("could not create output directory %s: %w", targetDir, err)
@@ -333,22 +319,29 @@ func exportModule(ctx context.Context, client *http.Client, baseURL string, modu
 	}
 
 	if opts.GeneratePDF {
-		setStage("pdf")
-		engine, pdfErr := markdown.ConvertToPDFContext(ctx, title, pdfSourceMD, targetDir, pdfFile)
-		if pdfErr != nil {
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			res.PDFPath = ""
-			res.PDFWarning = pdfErr.Error()
-			if opts.RequirePDF {
-				return res, pdfErr
-			}
-		} else {
-			res.PDFEngine = engine
-		}
+		return res.renderPDF(ctx, opts, pdfSourceMD)
 	}
+	return res, nil
+}
 
+// Resuming a PDF and rendering a new one must apply the same failure policy.
+func (res ExportResult) renderPDF(ctx context.Context, opts ExportOptions, source string) (ExportResult, error) {
+	if opts.OnStage != nil {
+		opts.OnStage(res.ModuleID, "pdf")
+	}
+	engine, err := markdown.ConvertToPDFContext(ctx, res.Title, source, filepath.Dir(res.OutputPath), res.PDFPath)
+	if err == nil {
+		res.PDFEngine = engine
+		return res, nil
+	}
+	res.PDFPath = ""
+	res.PDFWarning = err.Error()
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	if opts.RequirePDF {
+		return res, err
+	}
 	return res, nil
 }
 

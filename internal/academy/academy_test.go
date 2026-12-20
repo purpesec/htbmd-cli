@@ -80,8 +80,8 @@ func TestExportIntegrityAndResume(t *testing.T) {
 		})
 	}
 	for _, lang := range []string{"ja", "hi"} {
-		if _, err := export(lang); err == nil {
-			t.Fatal("missing or blank content was accepted")
+		if _, err := export(lang); !errors.Is(err, ErrIncomplete) {
+			t.Fatalf("expected incomplete export for missing or blank content, got %v", err)
 		}
 	}
 	es, err := export("es")

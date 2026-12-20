@@ -240,7 +240,7 @@ func (u *CLIDownloadUI) LogError(moduleID string, err error) {
 	}
 }
 
-func (u *CLIDownloadUI) Finish(summary export.Progress, preSkippedPaid int, runErr error) {
+func (u *CLIDownloadUI) Finish(summary export.Progress, preSkippedPaid, unresolved int, runErr error) {
 	u.mu.Lock()
 	if !u.stopped {
 		u.stopped = true
@@ -257,6 +257,7 @@ func (u *CLIDownloadUI) Finish(summary export.Progress, preSkippedPaid int, runE
 	sep := strings.Repeat("=", 76)
 	dash := strings.Repeat("-", 72)
 	errCol := p.grn
+	summary.Failed += unresolved
 	if summary.Failed > 0 {
 		errCol = p.red
 	}

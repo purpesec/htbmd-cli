@@ -85,7 +85,7 @@ func fetchSectionContent(ctx context.Context, client *http.Client, baseURL, modu
 		return "", err
 	}
 	if resp.Data.Content == nil {
-		return "", fmt.Errorf("section %d returned no content field", sectionID)
+		return "", fmt.Errorf("%w: section %d returned no content field", ErrIncomplete, sectionID)
 	}
 	return strings.ReplaceAll(*resp.Data.Content, "\r\n", "\n"), nil
 }

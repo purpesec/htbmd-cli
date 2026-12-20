@@ -30,7 +30,7 @@ func runSingleModuleCLI(pubClient, authClient *http.Client, target string, opts 
 		fmt.Fprintf(os.Stderr, "Error resolving module %q: %v\n", target, err)
 		return 1
 	}
-	return runExportTargets(authClient, []academy.ModuleRef{ref}, 0, opts, 1)
+	return runResolvedTargets(authClient, []academy.ModuleRef{ref}, 0, 0, opts, 1)
 }
 
 func runDownloadAreaCLI(pubClient, authClient *http.Client, area string, forcePublic bool, opts academy.ExportOptions, workers int) int {
@@ -81,7 +81,7 @@ func runDownloadPathCLI(pubClient, authClient *http.Client, query string, opts a
 	if len(plan.Refs) == 0 {
 		return 0
 	}
-	return runExportTargets(authClient, plan.Refs, plan.Skipped, opts, workers)
+	return runResolvedTargets(authClient, plan.Refs, plan.Skipped, len(plan.Errors), opts, workers)
 }
 
 func runBatchCLI(pubClient, authClient *http.Client, batchCSV, batchFile string, opts academy.ExportOptions, workers int) int {
@@ -152,23 +152,17 @@ func runBatchCLI(pubClient, authClient *http.Client, batchCSV, batchFile string,
 	return runResolvedTargets(authClient, targets, 0, unresolved, opts, workers)
 }
 
-func runResolvedTargets(client *http.Client, targets []academy.ModuleRef, skipped, unresolved int, opts academy.ExportOptions, workers int) int {
-	code := runExportTargets(client, targets, skipped, opts, workers)
-	if unresolved > 0 && code == 0 {
-		fmt.Fprintf(os.Stderr, "Incomplete batch: %d unresolved modules.\n", unresolved)
-		return 1
-	}
-	return code
-}
-
-func runExportTargets(authClient *http.Client, targets []academy.ModuleRef, preSkippedPaid int, opts academy.ExportOptions, workers int) int {
+func runResolvedTargets(authClient *http.Client, targets []academy.ModuleRef, skipped, unresolved int, opts academy.ExportOptions, workers int) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	batch := export.NewBatch(targets, workers)
 	ui := tui.NewCLIDownloadUI(os.Stdout, batch.Total(), batch.Workers(), opts.OutputRoot)
 	ui.Start()
 	summary, err := batch.Run(ctx, authClient, opts, ui.Handle)
-	ui.Finish(summary.Progress, preSkippedPaid, err)
+	ui.Finish(summary.Progress, skipped, unresolved, err)
+	if unresolved > 0 {
+		fmt.Fprintf(os.Stderr, "Incomplete batch: %d unresolved modules.\n", unresolved)
+	}
 	if summary.IndexErr != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not rebuild vault index: %v\n", summary.IndexErr)
 	}
@@ -179,7 +173,7 @@ func runExportTargets(authClient *http.Client, targets []academy.ModuleRef, preS
 	if errors.Is(err, context.Canceled) {
 		return 130
 	}
-	if err != nil || summary.Failed > 0 {
+	if err != nil || summary.Failed > 0 || unresolved > 0 {
 		return 1
 	}
 	return 0
