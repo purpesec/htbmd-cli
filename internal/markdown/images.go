@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -10,10 +11,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/purpesec/htbmd-cli/internal/parallel"
 	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
@@ -40,13 +42,14 @@ var (
 
 type downloadedImage struct {
 	localRelPath string
-	dataURI      string
+	dataURI      []byte
 	fallbackURL  string
 }
 
-type imageFetchJob struct {
-	fullURL string
-	counter int
+type imageEdit struct {
+	start, end int
+	alt        string
+	job        int
 }
 
 // ProcessImagesForVariants downloads every unique image concurrently once and
@@ -56,79 +59,75 @@ func ProcessImagesForVariants(sections []string, moduleID, targetDir string, sav
 }
 
 func ProcessImagesContext(ctx context.Context, sections []string, moduleID, targetDir string, saveLocal, saveEmbedded bool) ([]string, []string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if saveLocal {
 		if err := os.MkdirAll(filepath.Join(targetDir, "images"), 0755); err != nil {
 			return nil, nil, fmt.Errorf("could not create images directory: %w", err)
 		}
 	}
 
-	type secPlan struct {
-		mdMatches   []mdImageMatch
-		mdURLs      []string
-		htmlMatches []htmlImageMatch
+	if !saveLocal && !saveEmbedded {
+		return FixImageURLs(sections), nil, nil
 	}
-	plans := make([]secPlan, len(sections))
-	jobsByURL := make(map[string]imageFetchJob)
-	var orderedJobs []imageFetchJob
-	counter := 0
-
-	registerURL := func(raw string) string {
+	plans := make([][]imageEdit, len(sections))
+	jobsByURL := make(map[string]int)
+	var urls []string
+	registerURL := func(raw string) int {
 		fullURL := ResolveImageURL(raw)
-		if _, exists := jobsByURL[fullURL]; !exists {
-			counter++
-			job := imageFetchJob{fullURL: fullURL, counter: counter}
-			jobsByURL[fullURL] = job
-			orderedJobs = append(orderedJobs, job)
+		if idx, exists := jobsByURL[fullURL]; exists {
+			return idx
 		}
-		return fullURL
+		idx := len(urls)
+		jobsByURL[fullURL] = idx
+		urls = append(urls, fullURL)
+		return idx
 	}
 
 	for i, sec := range sections {
-		mdMatches := extractMarkdownImages(sec)
-		mdURLs := make([]string, len(mdMatches))
-		for j, m := range mdMatches {
-			mdURLs[j] = registerURL(m.imagePath)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
 		}
-		htmlMatches := extractHTMLImageTags(sec)
-		for _, m := range htmlMatches {
-			registerURL(m.src)
+		// Preserve existing filenames: Markdown images are numbered before
+		// HTML ones within a section, independent of network completion order.
+		md, tags := extractMarkdownImages(sec), extractHTMLImageTags(sec)
+		edits := make([]imageEdit, 0, len(md)+len(tags))
+		for _, m := range md {
+			edits = append(edits, imageEdit{m.start, m.pathEnd + 1, sec[m.start+2 : m.altEnd], registerURL(m.imagePath)})
 		}
-		plans[i] = secPlan{mdMatches: mdMatches, mdURLs: mdURLs, htmlMatches: htmlMatches}
+		for _, m := range tags {
+			edits = append(edits, imageEdit{m.tagStart, m.tagEnd, m.alt, registerURL(m.src)})
+		}
+		if len(md) > 0 && len(tags) > 0 {
+			slices.SortFunc(edits, func(a, b imageEdit) int { return a.start - b.start })
+		}
+		plans[i] = edits
 	}
 
-	results := make([]downloadedImage, len(orderedJobs))
-	if len(orderedJobs) > 0 {
-		var wg sync.WaitGroup
-		for idx, job := range orderedJobs {
-			wg.Add(1)
-			go func(pos int, j imageFetchJob) {
-				defer wg.Done()
-				select {
-				case imageSem <- struct{}{}:
-				case <-ctx.Done():
-					return
-				}
-				defer func() { <-imageSem }()
-				results[pos] = fetchAndStoreImage(ctx, j.fullURL, moduleID, j.counter, targetDir, saveLocal, saveEmbedded)
-			}(idx, job)
+	results := make([]downloadedImage, len(urls))
+	err := parallel.For(ctx, len(urls), maxImageInflight, func(ctx context.Context, i int) error {
+		// The semaphore also caps simultaneous downloads across modules.
+		select {
+		case imageSem <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		wg.Wait()
-	}
-
-	if err := ctx.Err(); err != nil {
+		defer func() { <-imageSem }()
+		results[i] = fetchAndStoreImage(ctx, urls[i], moduleID, i+1, targetDir, saveLocal, saveEmbedded)
+		return nil
+	})
+	if err != nil {
 		return nil, nil, err
 	}
-	resultByURL := make(map[string]downloadedImage, len(orderedJobs))
 	missing := 0
-	for idx, job := range orderedJobs {
-		img := results[idx]
-		if (saveLocal && img.localRelPath == "") || (saveEmbedded && img.dataURI == "") {
+	for _, img := range results {
+		if (saveLocal && img.localRelPath == "") || (saveEmbedded && len(img.dataURI) == 0) {
 			missing++
 		}
-		resultByURL[job.fullURL] = img
 	}
 	if missing > 0 {
-		return nil, nil, fmt.Errorf("incomplete export: could not download or save %d of %d images", missing, len(orderedJobs))
+		return nil, nil, fmt.Errorf("incomplete export: could not download or save %d of %d images", missing, len(results))
 	}
 
 	localOut := make([]string, len(sections))
@@ -138,62 +137,55 @@ func ProcessImagesContext(ctx context.Context, sections []string, moduleID, targ
 	}
 
 	for i, sec := range sections {
-		plan := plans[i]
-		localRes := sec
-		embedRes := sec
-
-		for j := len(plan.mdMatches) - 1; j >= 0; j-- {
-			match := plan.mdMatches[j]
-			item := resultByURL[plan.mdURLs[j]]
-			localPath := item.fallbackURL
-			if saveLocal && item.localRelPath != "" {
-				localPath = item.localRelPath
-			}
-			localRes = localRes[:match.pathStart] + localPath + localRes[match.pathEnd:]
-
-			if saveEmbedded {
-				embPath := item.fallbackURL
-				if item.dataURI != "" {
-					embPath = item.dataURI
-				}
-				embedRes = embedRes[:match.pathStart] + embPath + embedRes[match.pathEnd:]
-			}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
 		}
-
-		if len(plan.htmlMatches) > 0 {
-			localHTML := extractHTMLImageTags(localRes)
-			for j := len(localHTML) - 1; j >= 0; j-- {
-				m := localHTML[j]
-				item := resultByURL[ResolveImageURL(m.src)]
-				localPath := item.fallbackURL
-				if saveLocal && item.localRelPath != "" {
-					localPath = item.localRelPath
-				}
-				mdImg := fmt.Sprintf("![%s](%s)", m.alt, localPath)
-				localRes = localRes[:m.tagStart] + mdImg + localRes[m.tagEnd:]
-			}
-			if saveEmbedded {
-				embedHTML := extractHTMLImageTags(embedRes)
-				for j := len(embedHTML) - 1; j >= 0; j-- {
-					m := embedHTML[j]
-					item := resultByURL[ResolveImageURL(m.src)]
-					embPath := item.fallbackURL
-					if item.dataURI != "" {
-						embPath = item.dataURI
-					}
-					mdImg := fmt.Sprintf("![%s](%s)", m.alt, embPath)
-					embedRes = embedRes[:m.tagStart] + mdImg + embedRes[m.tagEnd:]
-				}
-			}
-		}
-
-		localOut[i] = localRes
+		localOut[i] = renderImages(sec, plans[i], results, false)
 		if saveEmbedded {
-			embedOut[i] = embedRes
+			embedOut[i] = renderImages(sec, plans[i], results, true)
 		}
 	}
 
 	return localOut, embedOut, nil
+}
+
+// Render from the original offsets. Never rescan encoded data or copy an
+// already-rendered prefix just to replace the next image.
+func renderImages(section string, edits []imageEdit, images []downloadedImage, embedded bool) string {
+	if len(edits) == 0 {
+		return section
+	}
+	var b strings.Builder
+	size := len(section)
+	if embedded {
+		for _, edit := range edits {
+			size += len(images[edit.job].dataURI)
+		}
+	}
+	b.Grow(size)
+	pos := 0
+	for _, edit := range edits {
+		if edit.start < pos { // A nested tag inside another image's alt text.
+			continue
+		}
+		b.WriteString(section[pos:edit.start])
+		b.WriteString("![")
+		b.WriteString(edit.alt)
+		b.WriteString("](")
+		img := images[edit.job]
+		switch {
+		case embedded:
+			b.Write(img.dataURI)
+		case img.localRelPath != "":
+			b.WriteString(img.localRelPath)
+		default:
+			b.WriteString(img.fallbackURL)
+		}
+		b.WriteByte(')')
+		pos = edit.end
+	}
+	b.WriteString(section[pos:])
+	return b.String()
 }
 
 func fetchAndStoreImage(ctx context.Context, fileURL, moduleID string, counter int, targetDir string, saveLocal, saveEmbedded bool) downloadedImage {
@@ -215,7 +207,10 @@ func fetchAndStoreImage(ctx context.Context, fileURL, moduleID string, counter i
 		}
 	}
 	if saveEmbedded {
-		out.dataURI = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(content)
+		prefix := "data:" + mimeType + ";base64,"
+		out.dataURI = make([]byte, len(prefix)+base64.StdEncoding.EncodedLen(len(content)))
+		copy(out.dataURI, prefix)
+		base64.StdEncoding.Encode(out.dataURI[len(prefix):], content)
 	}
 	return out
 }
@@ -277,14 +272,21 @@ func getImageOnce(ctx context.Context, imageURL string) ([]byte, int, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
-	if err != nil {
-		return nil, resp.StatusCode, err
-	}
-	if len(body) > maxImageBytes {
+	if resp.ContentLength > maxImageBytes {
 		return nil, resp.StatusCode, fmt.Errorf("image exceeds size limit")
 	}
-	return body, resp.StatusCode, nil
+	var body bytes.Buffer
+	if resp.ContentLength > 0 {
+		// Cap the initial allocation even when the server exaggerates the size.
+		body.Grow(int(min(resp.ContentLength, 1<<20)) + bytes.MinRead)
+	}
+	if _, err := body.ReadFrom(io.LimitReader(resp.Body, maxImageBytes+1)); err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if body.Len() > maxImageBytes {
+		return nil, resp.StatusCode, fmt.Errorf("image exceeds size limit")
+	}
+	return body.Bytes(), resp.StatusCode, nil
 }
 
 // SafeImageExtension returns a safe lowercase image extension stripped of query strings.

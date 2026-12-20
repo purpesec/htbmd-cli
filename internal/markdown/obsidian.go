@@ -75,11 +75,13 @@ func StripFrontmatter(md string) string {
 	if !strings.HasPrefix(s, "---\n") && !strings.HasPrefix(s, "---\r\n") {
 		return md
 	}
-	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
-	for i := 1; i < len(lines) && i < 40; i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			return strings.TrimLeft(strings.Join(lines[i+1:], "\n"), "\n")
+	_, rest, _ := strings.Cut(s, "\n")
+	for i := 1; i < 40 && rest != ""; i++ {
+		line, tail, _ := strings.Cut(rest, "\n")
+		if strings.TrimSpace(line) == "---" {
+			return strings.TrimLeft(strings.ReplaceAll(tail, "\r\n", "\n"), "\n")
 		}
+		rest = tail
 	}
 	return md
 }

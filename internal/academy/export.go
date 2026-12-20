@@ -8,10 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/purpesec/htbmd-cli/internal/markdown"
-	"github.com/purpesec/htbmd-cli/internal/storage"
+	"github.com/purpesec/htbmd-cli/internal/parallel"
 )
 
 type ExportOptions struct {
@@ -226,41 +225,16 @@ func exportModule(ctx context.Context, client *http.Client, baseURL string, modu
 	}
 	pagesContent[0] = firstContent
 
-	if len(sections) > 1 {
-		var wg sync.WaitGroup
-		var errMu sync.Mutex
-		var firstErr error
-		sectionWorkers := make(chan struct{}, 4)
-
-		for i := 1; i < len(sections); i++ {
-			wg.Add(1)
-			go func(idx int, sec Section) {
-				defer wg.Done()
-				sectionWorkers <- struct{}{}
-				defer func() { <-sectionWorkers }()
-
-				errMu.Lock()
-				failed := firstErr != nil
-				errMu.Unlock()
-				if failed {
-					return
-				}
-				content, sErr := fetchSectionContent(ctx, client, baseURL, module.ID, sec.ID, opts.Lang)
-				if sErr != nil {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = sErr
-					}
-					errMu.Unlock()
-					return
-				}
-				pagesContent[idx] = content
-			}(i, sections[i])
-		}
-		wg.Wait()
-		if firstErr != nil {
-			return res, firstErr
-		}
+	// The first section above verifies access. Keep the remaining pages in
+	// catalogue order, even when requests finish out of order.
+	err = parallel.For(ctx, len(sections)-1, 4, func(ctx context.Context, i int) error {
+		idx := i + 1
+		content, err := fetchSectionContent(ctx, client, baseURL, module.ID, sections[idx].ID, opts.Lang)
+		pagesContent[idx] = content
+		return err
+	})
+	if err != nil {
+		return res, err
 	}
 
 	hasContent := false
@@ -302,23 +276,24 @@ func exportModule(ctx context.Context, client *http.Client, baseURL string, modu
 		LocalImages: opts.LocalImages,
 	}
 
-	localBody := markdown.Clean(localSections)
-	localMD := markdown.PrependFrontmatter(localBody, fmMeta)
-	pdfSourceMD := localBody
+	header := markdown.PrependFrontmatter("", fmMeta)
+	var pdfSourceMD string
 	if opts.EmbedImages {
-		embeddedBody := markdown.Clean(embeddedSections)
-		embeddedMD := markdown.PrependFrontmatter(embeddedBody, fmMeta)
-		if err := storage.WriteFile(embeddedFile, []byte(embeddedMD)); err != nil {
+		pdfSourceMD, err = markdown.WriteDocument(embeddedFile, header, embeddedSections, opts.GeneratePDF)
+		if err != nil {
 			return res, fmt.Errorf("could not write %s: %w", embeddedFile, err)
 		}
-		pdfSourceMD = embeddedBody
 	}
 	// Publish the main document last; it identifies the export to the index.
-	if err := storage.WriteFile(outFile, []byte(localMD)); err != nil {
+	localBody, err := markdown.WriteDocument(outFile, header, localSections, opts.GeneratePDF && !opts.EmbedImages)
+	if err != nil {
 		return res, fmt.Errorf("could not write %s: %w", outFile, err)
 	}
 
 	if opts.GeneratePDF {
+		if !opts.EmbedImages {
+			pdfSourceMD = localBody
+		}
 		return res.renderPDF(ctx, opts, pdfSourceMD)
 	}
 	return res, nil

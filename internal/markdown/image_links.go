@@ -1,9 +1,6 @@
 package markdown
 
-import (
-	"fmt"
-	"strings"
-)
+import "strings"
 
 type htmlImageMatch struct {
 	tagStart int
@@ -171,24 +168,40 @@ func FixImageURLs(sections []string) []string {
 
 // FixRelativeImageURLs rewrites ![alt](relative) URLs outside fenced code blocks.
 func FixRelativeImageURLs(content string) string {
-	matches := extractMarkdownImages(content)
-	result := content
-	for i := len(matches) - 1; i >= 0; i-- {
-		m := matches[i]
-		if !strings.HasPrefix(m.imagePath, "http://") && !strings.HasPrefix(m.imagePath, "https://") {
-			newPath := ResolveImageURL(m.imagePath)
-			result = result[:m.pathStart] + newPath + result[m.pathEnd:]
+	var b strings.Builder
+	pos := 0
+	for _, m := range extractMarkdownImages(content) {
+		if strings.HasPrefix(m.imagePath, "http://") || strings.HasPrefix(m.imagePath, "https://") {
+			continue
 		}
+		b.WriteString(content[pos:m.pathStart])
+		b.WriteString(ResolveImageURL(m.imagePath))
+		pos = m.pathEnd
 	}
-	return result
+	if pos == 0 {
+		return content
+	}
+	b.WriteString(content[pos:])
+	return b.String()
 }
 
 func fixHTMLImageTags(content string) string {
 	matches := extractHTMLImageTags(content)
-	for i := len(matches) - 1; i >= 0; i-- {
-		m := matches[i]
-		mdImage := fmt.Sprintf("![%s](%s)", m.alt, ResolveImageURL(m.src))
-		content = content[:m.tagStart] + mdImage + content[m.tagEnd:]
+	if len(matches) == 0 {
+		return content
 	}
-	return content
+	var b strings.Builder
+	b.Grow(len(content))
+	pos := 0
+	for _, m := range matches {
+		b.WriteString(content[pos:m.tagStart])
+		b.WriteString("![")
+		b.WriteString(m.alt)
+		b.WriteString("](")
+		b.WriteString(ResolveImageURL(m.src))
+		b.WriteByte(')')
+		pos = m.tagEnd
+	}
+	b.WriteString(content[pos:])
+	return b.String()
 }

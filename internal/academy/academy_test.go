@@ -10,7 +10,43 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestConcurrentSectionsPreserveReadingOrder(t *testing.T) {
+	thirdServed := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/modules/1":
+			fmt.Fprint(w, `{"data":{"id":1,"name":"Test","state":"unlocked"}}`)
+		case "/api/v3/modules/1/sections":
+			fmt.Fprint(w, `{"data":[{"sections":[{"id":30,"page":3},{"id":10,"page":1},{"id":20,"page":2}]}]}`)
+		case "/api/v2/modules/1/sections/10":
+			fmt.Fprint(w, `{"data":{"content":"first"}}`)
+		case "/api/v2/modules/1/sections/20":
+			select {
+			case <-thirdServed:
+			case <-time.After(3 * time.Second):
+				t.Error("third section was never requested concurrently")
+			}
+			fmt.Fprint(w, `{"data":{"content":"second"}}`)
+		case "/api/v2/modules/1/sections/30":
+			fmt.Fprint(w, `{"data":{"content":"third"}}`)
+			close(thirdServed)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	res, err := ExportModuleWithBase(srv.Client(), srv.URL, ModuleRef{ID: "1"}, ExportOptions{OutputRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(res.OutputPath)
+	if err != nil || !strings.HasSuffix(string(data), "first\n\n\nsecond\n\n\nthird\n\n\n") {
+		t.Fatalf("incorrect section order: %s, %v", data, err)
+	}
+}
 
 func TestUnlockRequiresConfirmedFreePrice(t *testing.T) {
 	for _, tc := range []struct {

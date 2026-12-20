@@ -1,10 +1,12 @@
 package academy
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
+
+	"github.com/purpesec/htbmd-cli/internal/parallel"
 )
 
 const (
@@ -73,33 +75,18 @@ func FetchAuthenticatedCatalogueWithBase(client *http.Client, baseURL string) ([
 	pageItems := make([][]apiModuleListItem, max(1, lastPage))
 	pageItems[0] = firstResp.Data
 
-	if lastPage > 1 {
-		var wg sync.WaitGroup
-		var errMu sync.Mutex
-		var firstErr error
-		for page := 2; page <= lastPage; page++ {
-			wg.Add(1)
-			go func(p int) {
-				defer wg.Done()
-				var resp struct {
-					Data []apiModuleListItem `json:"data"`
-				}
-				urlStr := fmt.Sprintf("%s/api/v2/modules?per_page=50&page=%d", base, p)
-				if err := getJSON(client, urlStr, base+"/app/modules", fmt.Sprintf("modules list (page %d)", p), &resp); err != nil {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					errMu.Unlock()
-					return
-				}
-				pageItems[p-1] = resp.Data
-			}(page)
+	err := parallel.For(context.Background(), len(pageItems)-1, maxAPIInflight, func(ctx context.Context, i int) error {
+		page := i + 2
+		var resp struct {
+			Data []apiModuleListItem `json:"data"`
 		}
-		wg.Wait()
-		if firstErr != nil {
-			return nil, firstErr
-		}
+		urlStr := fmt.Sprintf("%s/api/v2/modules?per_page=50&page=%d", base, page)
+		err := getJSONContext(ctx, client, urlStr, base+"/app/modules", fmt.Sprintf("modules list (page %d)", page), &resp)
+		pageItems[page-1] = resp.Data
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	var modules []Module

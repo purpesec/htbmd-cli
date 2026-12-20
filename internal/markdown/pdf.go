@@ -214,7 +214,7 @@ func ConvertToPDFContext(ctx context.Context, title, markdownContent, targetDir,
 		return true
 	}
 	bodyHTML := renderMarkdownBodyHTML(ctx, markdownContent)
-	fullHTML := fmt.Sprintf(`<!DOCTYPE html>
+	header := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -222,10 +222,7 @@ func ConvertToPDFContext(ctx context.Context, title, markdownContent, targetDir,
 <style>%s</style>
 </head>
 <body>
-%s
-</body>
-</html>
-`, html.EscapeString(title), pdfCSS, bodyHTML)
+`, html.EscapeString(title), pdfCSS)
 
 	tmpFile, err := os.CreateTemp(absDir, ".htb-pdf-*.html")
 	if err != nil {
@@ -234,9 +231,11 @@ func ConvertToPDFContext(ctx context.Context, title, markdownContent, targetDir,
 	tmpHTML := tmpFile.Name()
 	defer os.Remove(tmpHTML)
 
-	if _, err := tmpFile.WriteString(fullHTML); err != nil {
-		tmpFile.Close()
-		return "", err
+	for _, part := range []string{header, bodyHTML, "\n</body>\n</html>\n"} {
+		if _, err := tmpFile.WriteString(part); err != nil {
+			tmpFile.Close()
+			return "", err
+		}
 	}
 	if err := tmpFile.Close(); err != nil {
 		return "", err
