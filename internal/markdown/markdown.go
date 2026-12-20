@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 const (
@@ -60,6 +62,15 @@ func ScanLocalDownloads(root string) map[string]LocalArtifacts {
 	}
 	for _, area := range areas {
 		if !area.IsDir() {
+			name := area.Name()
+			if area.Type().IsRegular() && strings.HasSuffix(name, ".md") && !strings.HasSuffix(name, "-embedded.md") {
+				meta, err := ReadExportMeta(filepath.Join(root, name))
+				if err == nil && meta.isAcademyModule() && meta.Slug != "" {
+					base := filepath.Join(root, strings.TrimSuffix(name, ".md"))
+					res[meta.Slug] = LocalArtifacts{MD: true, Dir: root,
+						Embedded: FileNonEmpty(base + "-embedded.md"), PDF: FileNonEmpty(base + ".pdf")}
+				}
+			}
 			continue
 		}
 		mods, err := os.ReadDir(filepath.Join(root, area.Name()))
@@ -100,6 +111,21 @@ func ScanLocalDownloads(root string) map[string]LocalArtifacts {
 		}
 	}
 	return res
+}
+
+// HasLocalImages checks the generated references when resuming an export.
+func HasLocalImages(mdPath string) bool {
+	data, err := os.ReadFile(mdPath)
+	if err != nil {
+		return false
+	}
+	for _, match := range extractMarkdownImages(string(data)) {
+		if strings.HasPrefix(match.imagePath, "images/module-") &&
+			!FileNonEmpty(filepath.Join(filepath.Dir(mdPath), match.imagePath)) {
+			return false
+		}
+	}
+	return true
 }
 
 // SanitizeFilename cleans a module or area title into a cross-platform safe name.
@@ -400,8 +426,16 @@ func ProcessImagesForVariants(sections []string, moduleID, targetDir string, sav
 	}
 
 	resultByURL := make(map[string]downloadedImage, len(orderedJobs))
+	missing := 0
 	for idx, job := range orderedJobs {
-		resultByURL[job.fullURL] = results[idx]
+		img := results[idx]
+		if (saveLocal && img.localRelPath == "") || (saveEmbedded && img.dataURI == "") {
+			missing++
+		}
+		resultByURL[job.fullURL] = img
+	}
+	if missing > 0 {
+		return nil, nil, fmt.Errorf("incomplete export: could not download or save %d of %d images", missing, len(orderedJobs))
 	}
 
 	localOut := make([]string, len(sections))
@@ -472,7 +506,7 @@ func ProcessImagesForVariants(sections []string, moduleID, targetDir string, sav
 func fetchAndStoreImage(fileURL, moduleID string, counter int, targetDir string, saveLocal, saveEmbedded bool) downloadedImage {
 	out := downloadedImage{fallbackURL: fileURL}
 	content, resolvedURL, err := fetchImageBytes(fileURL)
-	if err != nil {
+	if err != nil || len(content) == 0 {
 		return out
 	}
 	if resolvedURL != "" {
@@ -483,7 +517,7 @@ func fetchAndStoreImage(fileURL, moduleID string, counter int, targetDir string,
 	if saveLocal {
 		relPath := fmt.Sprintf("images/module-%s-%03d%s", moduleID, counter, ext)
 		diskPath := filepath.Join(targetDir, filepath.FromSlash(relPath))
-		if err := os.WriteFile(diskPath, content, 0644); err == nil {
+		if err := storage.WriteFile(diskPath, content); err == nil {
 			out.localRelPath = relPath
 		}
 	}

@@ -2,13 +2,106 @@ package academy
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestUnlockRequiresConfirmedFreePrice(t *testing.T) {
+	for _, tc := range []struct {
+		price string
+		want  int32
+	}{
+		{"", 0}, {"null", 0}, {`"unknown"`, 0}, {"-1", 0}, {"0.1", 0},
+		{`"0%"`, 0}, {"false", 0}, {"500", 0}, {"0", 1}, {`"0"`, 1},
+	} {
+		for _, state := range []string{"locked", "in_progress"} {
+			t.Run(state+"/"+tc.price, func(t *testing.T) {
+				var attempts atomic.Int32
+				price := ""
+				if tc.price != "" {
+					price = `,"cubes_to_unlock":` + tc.price
+				}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v2/modules/1":
+						fmt.Fprintf(w, `{"data":{"id":1,"name":"Example","state":%q%s}}`, state, price)
+					case "/api/v3/modules/1/sections":
+						fmt.Fprint(w, `{"data":[{"sections":[{"id":2}]}]}`)
+					case "/api/v2/modules/1/unlock":
+						attempts.Add(1)
+						w.WriteHeader(http.StatusForbidden)
+					default:
+						w.WriteHeader(http.StatusForbidden)
+					}
+				}))
+				defer srv.Close()
+				_, err := ExportModuleWithBase(srv.Client(), srv.URL, ModuleRef{ID: "1"}, ExportOptions{AutoUnlock: true, OutputRoot: t.TempDir()})
+				if err == nil || attempts.Load() != tc.want {
+					t.Fatalf("got %d unlock requests, want %d; err=%v", attempts.Load(), tc.want, err)
+				}
+			})
+		}
+	}
+}
+
+func TestExportIntegrityAndResume(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/modules/1":
+			fmt.Fprint(w, `{"data":{"id":1,"name":"Example","state":"unlocked"}}`)
+		case "/api/v3/modules/1/sections":
+			fmt.Fprint(w, `{"data":[{"sections":[{"id":2}]}]}`)
+		case "/api/v2/modules/1/sections/2":
+			switch lang := r.URL.Query().Get("language"); lang {
+			case "ja":
+				fmt.Fprint(w, `{"data":{}}`)
+			case "hi":
+				fmt.Fprint(w, `{"data":{"content":" "}}`)
+			default:
+				fmt.Fprintf(w, `{"data":{"content":"%s ![img](http://%s/example.png)"}}`, lang, r.Host)
+			}
+		case "/example.png":
+			w.Write([]byte("\x89PNG\r\n\x1a\nfixture"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	export := func(lang string) (ExportResult, error) {
+		return ExportModuleWithBase(srv.Client(), srv.URL, ModuleRef{ID: "1"}, ExportOptions{
+			Lang: lang, SkipExisting: true, LocalImages: true, EmbedImages: true, OutputRoot: dir,
+		})
+	}
+	for _, lang := range []string{"ja", "hi"} {
+		if _, err := export(lang); err == nil {
+			t.Fatal("missing or blank content was accepted")
+		}
+	}
+	es, err := export("es")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, err := export("fr")
+	if err != nil || fr.SkippedExists || es.OutputPath == fr.OutputPath {
+		t.Fatalf("expected independent language exports: %+v, %v", fr, err)
+	}
+	if next, err := export("fr"); err != nil || !next.SkippedExists {
+		t.Fatalf("did not reuse complete export: %+v, %v", next, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "images", "module-1-001.png")); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := export("es"); err != nil || next.SkippedExists {
+		t.Fatalf("did not repair missing image: %+v, %v", next, err)
+	}
+}
 
 func TestAutoUnlockFreeModuleAndSectionReferer(t *testing.T) {
 	unlocked := false

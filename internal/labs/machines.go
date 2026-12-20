@@ -1,6 +1,7 @@
 package labs
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 // Machine represents an HTB Labs machine (Starting Point, active, or retired) from API v4.
@@ -161,7 +163,8 @@ func FetchMachinesWithBase(client *http.Client, baseURL string) ([]Machine, erro
 		for p := 2; p <= last; p++ {
 			var pg apiMachinePage
 			if err := getJSON(client, fmt.Sprintf("%s/machine/paginated?per_page=100&page=%d", base, p), "active machines", &pg); err != nil {
-				break
+				activeErr = err
+				return
 			}
 			for _, it := range pg.Data {
 				if it.ID > 0 {
@@ -191,6 +194,7 @@ func FetchMachinesWithBase(client *http.Client, baseURL string) ([]Machine, erro
 
 		if last > 1 {
 			var rwg sync.WaitGroup
+			pageErrors := make([]error, last)
 			sem := make(chan struct{}, 4)
 			for page := 2; page <= last; page++ {
 				rwg.Add(1)
@@ -199,12 +203,17 @@ func FetchMachinesWithBase(client *http.Client, baseURL string) ([]Machine, erro
 					sem <- struct{}{}
 					defer func() { <-sem }()
 					var pg apiMachinePage
-					if err := getJSON(client, fmt.Sprintf("%s/machine/list/retired/paginated?per_page=100&page=%d", base, pgNum), "retired machines", &pg); err == nil {
-						pages[pgNum-1] = pg.Data
-					}
+					pageErrors[pgNum-1] = getJSON(client, fmt.Sprintf("%s/machine/list/retired/paginated?per_page=100&page=%d", base, pgNum), "retired machines", &pg)
+					pages[pgNum-1] = pg.Data
 				}(page)
 			}
 			rwg.Wait()
+			for _, err := range pageErrors {
+				if err != nil {
+					retiredErr = err
+					return
+				}
+			}
 		}
 		for _, list := range pages {
 			for _, it := range list {
@@ -216,8 +225,11 @@ func FetchMachinesWithBase(client *http.Client, baseURL string) ([]Machine, erro
 	}()
 
 	wg.Wait()
-	if activeErr != nil && retiredErr != nil {
+	if activeErr != nil {
 		return nil, activeErr
+	}
+	if retiredErr != nil {
+		return nil, retiredErr
 	}
 
 	seenID := make(map[int]bool, len(spList)+len(activeList)+len(retiredList))
@@ -276,8 +288,9 @@ func sortMachines(all []Machine) {
 }
 
 type machinesCacheFile struct {
-	UpdatedAt time.Time `json:"updatedAt"`
-	Machines  []Machine `json:"machines"`
+	SessionKey string    `json:"sessionKey"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	Machines   []Machine `json:"machines"`
 }
 
 // MachinesCachePath returns ~/.config/htbacademy2md/labs-machines-cache.json.
@@ -287,13 +300,14 @@ func MachinesCachePath() string {
 
 // LoadMachinesCache loads cached HTB Labs machines for instant startup.
 // If an older cache file does not include Starting Point machines yet, they are prepended automatically.
-func LoadMachinesCache() ([]Machine, error) {
+func LoadMachinesCache(token string) ([]Machine, error) {
 	raw, err := os.ReadFile(MachinesCachePath())
 	if err != nil {
 		return nil, err
 	}
 	var c machinesCacheFile
-	if err := json.Unmarshal(raw, &c); err != nil || len(c.Machines) == 0 {
+	if err := json.Unmarshal(raw, &c); err != nil || len(c.Machines) == 0 ||
+		token == "" || c.SessionKey != fmt.Sprintf("%x", sha256.Sum256([]byte(token))) {
 		return nil, os.ErrNotExist
 	}
 	hasSP := false
@@ -323,25 +337,20 @@ func LoadMachinesCache() ([]Machine, error) {
 }
 
 // SaveMachinesCache atomically writes HTB Labs machines to local cache.
-func SaveMachinesCache(machines []Machine) error {
-	if len(machines) == 0 {
+func SaveMachinesCache(machines []Machine, token string) error {
+	if len(machines) == 0 || token == "" {
 		return nil
 	}
 	p := MachinesCachePath()
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(machinesCacheFile{UpdatedAt: time.Now().UTC(), Machines: machines})
+	raw, err := json.Marshal(machinesCacheFile{
+		SessionKey: fmt.Sprintf("%x", sha256.Sum256([]byte(token))),
+		UpdatedAt:  time.Now().UTC(), Machines: machines,
+	})
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		_ = os.WriteFile(p, raw, 0o600)
-		_ = os.Remove(tmp)
-	}
-	return nil
+	return storage.WriteFile(p, raw)
 }

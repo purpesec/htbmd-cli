@@ -3,9 +3,10 @@ package config
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 const npmLatestURL = "https://registry.npmjs.org/htb2md/latest"
@@ -51,34 +52,7 @@ func CheckLatestVersionFrom(endpoint, currentVersion string) string {
 
 // IsNewerVersion reports whether SemVer `latest` is strictly greater than `current`.
 func IsNewerVersion(latest, current string) bool {
-	l := parseSemVer(latest)
-	c := parseSemVer(current)
-	if l[0] == 0 && l[1] == 0 && l[2] == 0 {
-		return false
-	}
-	for i := 0; i < 3; i++ {
-		if l[i] > c[i] {
-			return true
-		}
-		if l[i] < c[i] {
-			return false
-		}
-	}
-	return false
-}
-
-func parseSemVer(v string) [3]int {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
-		v = v[:idx]
-	}
-	parts := strings.Split(v, ".")
-	var out [3]int
-	for i := 0; i < 3 && i < len(parts); i++ {
-		n, err := strconv.Atoi(parts[i])
-		if err == nil && n >= 0 {
-			out[i] = n
-		}
-	}
-	return out
+	l := "v" + strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	c := "v" + strings.TrimPrefix(strings.TrimSpace(current), "v")
+	return semver.IsValid(l) && semver.IsValid(c) && semver.Compare(l, c) > 0
 }

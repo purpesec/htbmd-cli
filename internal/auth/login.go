@@ -81,7 +81,7 @@ func BrowserLogin(ctx context.Context, opts Options) (LoginResult, error) {
 	emit(fmt.Sprintf("Launching %s for HTB unified SSO login...", browserName))
 	args := []string{
 		fmt.Sprintf("--remote-debugging-port=%d", port),
-		"--remote-allow-origins=*",
+		fmt.Sprintf("--remote-allow-origins=http://127.0.0.1:%d", port),
 		fmt.Sprintf("--user-data-dir=%s", profileDir),
 		"--no-first-run",
 		"--no-default-browser-check",

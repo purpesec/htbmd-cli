@@ -67,7 +67,7 @@ func run(args []string) int {
 	localImagesFlag := fs.Bool("local_images", true, "Download local images alongside Markdown")
 	embedImagesFlag := fs.Bool("embed_images", true, "Generate standalone -embedded.md with Base64 images")
 	pdfFlag := fs.Bool("pdf", true, "Generate PDF alongside Markdown")
-	autoUnlockFlag := fs.Bool("auto_unlock", true, "Automatically unlock free 0-Cube modules (never spends Cubes)")
+	autoUnlockFlag := fs.Bool("auto_unlock", false, "Allow automatic unlock only for modules reported as exactly 0 Cubes")
 	skipExistingFlag := fs.Bool("skip_existing", true, "Skip modules that are already exported locally")
 	organizeFlag := fs.Bool("organize_by_area", true, "Save modules under <output>/<Area>/<slug>/")
 	workersFlag := fs.Int("workers", 3, "Parallel module download workers (1-8)")
@@ -115,6 +115,7 @@ func run(args []string) int {
 	}
 
 	// Apply explicit CLI overrides over .env settings.
+	settings.AutoUnlock = *autoUnlockFlag
 	if setFlags["c"] {
 		if norm, _, err := config.NormalizeCookieInput(*cookieFlag); err == nil {
 			settings.Cookies = norm
@@ -207,6 +208,7 @@ func run(args []string) int {
 		LocalImages:    settings.LocalImages,
 		EmbedImages:    settings.EmbedImages,
 		GeneratePDF:    settings.GeneratePDF,
+		RequirePDF:     setFlags["pdf"] && settings.GeneratePDF,
 		AutoUnlock:     *autoUnlockFlag,
 		SkipExisting:   *skipExistingFlag,
 		OutputRoot:     settings.OutputDir,
@@ -269,7 +271,7 @@ func runProgressCLI(settings config.Settings, scope string, asJSON bool) int {
 				fmt.Fprintln(os.Stderr, "Error: HTB_LABS_TOKEN not configured. Generate an App Token at https://app.hackthebox.com/profile/settings and run `htbmd -config`.")
 				exitCode = 1
 			} else if !asJSON {
-				fmt.Fprintln(os.Stdout, "\n[i] HTB Labs token not configured (run `htbmd -config` option [8] to enable Labs telemetry).")
+				fmt.Fprintln(os.Stdout, "\n[i] HTB Labs token not configured (run `htbmd -config` option [9] to enable Labs telemetry).")
 			}
 		} else {
 			lClient, err := labs.NewClient(settings.LabsToken)
@@ -349,15 +351,25 @@ func runListPathsCLI(settings config.Settings, asJSON, asTSV bool) int {
 	return 0
 }
 
+func loadCatalogueCLI(pub, authClient *http.Client, forcePublic, costs bool) ([]academy.Module, bool, error) {
+	mods, usedAuth, warning, err := academy.LoadCatalogue(pub, authClient, forcePublic, costs)
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, "Warning:", warning)
+	}
+	return mods, usedAuth, err
+}
+
 func runListOrFindCLI(settings config.Settings, query, area string, grouped, onlyAvail, forcePublic, includeCosts, asJSON, asTSV bool) int {
 	pubClient := academy.NewPublicClient()
 	var authClient *http.Client
 	if !forcePublic && strings.TrimSpace(settings.Cookies) != "" {
 		if c, err := academy.NewClient(settings.Cookies); err == nil {
 			authClient = c
+		} else {
+			fmt.Fprintln(os.Stderr, "Warning: using public catalogue:", err)
 		}
 	}
-	mods, usedAuth, err := academy.LoadCatalogue(pubClient, authClient, forcePublic, includeCosts)
+	mods, usedAuth, err := loadCatalogueCLI(pubClient, authClient, forcePublic, includeCosts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading catalogue: %v\n", err)
 		return 1
@@ -433,8 +445,11 @@ func runListOrFindCLI(settings config.Settings, query, area string, grouped, onl
 func runSingleModuleCLI(pubClient, authClient *http.Client, target string, opts academy.ExportOptions) int {
 	var preloaded []academy.Module
 	if !academy.PositiveID(strings.TrimSpace(target)) && !strings.Contains(target, "://") {
-		if mods, _, err := academy.LoadCatalogue(pubClient, authClient, false, false); err == nil {
+		if mods, _, err := loadCatalogueCLI(pubClient, authClient, false, false); err == nil {
 			preloaded = mods
+		} else {
+			fmt.Fprintln(os.Stderr, "Error loading catalogue:", err)
+			return 1
 		}
 	}
 	ref, err := academy.ResolveModule(pubClient, target, preloaded)
@@ -446,7 +461,7 @@ func runSingleModuleCLI(pubClient, authClient *http.Client, target string, opts 
 }
 
 func runDownloadAreaCLI(pubClient, authClient *http.Client, area string, forcePublic bool, opts academy.ExportOptions, workers int) int {
-	mods, _, err := academy.LoadCatalogue(pubClient, authClient, forcePublic, false)
+	mods, _, err := loadCatalogueCLI(pubClient, authClient, forcePublic, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading catalogue: %v\n", err)
 		return 1
@@ -460,6 +475,7 @@ func runDownloadAreaCLI(pubClient, authClient *http.Client, area string, forcePu
 
 	var targets []academy.ModuleRef
 	preSkippedPaid := 0
+	unresolved := 0
 	for _, m := range mods {
 		if academy.HasKnownAccess(m) && !academy.IsAvailable(m) {
 			preSkippedPaid++
@@ -467,15 +483,20 @@ func runDownloadAreaCLI(pubClient, authClient *http.Client, area string, forcePu
 		}
 		ref, err := academy.RefFromModule(pubClient, m)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error resolving %q: %v\n", m.Name, err)
+			unresolved++
 			continue
 		}
 		targets = append(targets, ref)
 	}
 	if len(targets) == 0 {
+		if unresolved > 0 {
+			return 1
+		}
 		fmt.Printf("No unlocked or free modules to download in %q (%d paid skipped).\n", area, preSkippedPaid)
 		return 0
 	}
-	return runExportTargets(authClient, targets, preSkippedPaid, opts, workers)
+	return runResolvedTargets(authClient, targets, preSkippedPaid, unresolved, opts, workers)
 }
 
 func runDownloadPathCLI(pubClient, authClient *http.Client, query string, opts academy.ExportOptions, workers int) int {
@@ -489,7 +510,7 @@ func runDownloadPathCLI(pubClient, authClient *http.Client, query string, opts a
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 1
 	}
-	mods, _, err := academy.LoadCatalogue(pubClient, authClient, false, false)
+	mods, _, err := loadCatalogueCLI(pubClient, authClient, false, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading catalogue: %v\n", err)
 		return 1
@@ -553,6 +574,10 @@ func runBatchCLI(pubClient, authClient *http.Client, batchCSV, batchFile string,
 			rawTargets = append(rawTargets, line)
 		}
 		f.Close()
+		if err := scanner.Err(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error reading batch file: %v\n", err)
+			return 1
+		}
 	}
 	if len(rawTargets) == 0 {
 		fmt.Fprintln(os.Stderr, "Error: no modules specified in -batch / -batch_file.")
@@ -568,16 +593,21 @@ func runBatchCLI(pubClient, authClient *http.Client, batchCSV, batchFile string,
 		}
 	}
 	if needCat {
-		if mods, _, err := academy.LoadCatalogue(pubClient, authClient, false, false); err == nil {
+		if mods, _, err := loadCatalogueCLI(pubClient, authClient, false, false); err == nil {
 			preloaded = mods
+		} else {
+			fmt.Fprintln(os.Stderr, "Error loading catalogue:", err)
+			return 1
 		}
 	}
 
 	var targets []academy.ModuleRef
+	unresolved := 0
 	for _, raw := range rawTargets {
 		ref, err := academy.ResolveModule(pubClient, raw, preloaded)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: skipping %q (%v)\n", raw, err)
+			unresolved++
 			continue
 		}
 		targets = append(targets, ref)
@@ -585,10 +615,20 @@ func runBatchCLI(pubClient, authClient *http.Client, batchCSV, batchFile string,
 	if len(targets) == 0 {
 		return 1
 	}
-	return runExportTargets(authClient, targets, 0, opts, workers)
+	return runResolvedTargets(authClient, targets, 0, unresolved, opts, workers)
+}
+
+func runResolvedTargets(client *http.Client, targets []academy.ModuleRef, skipped, unresolved int, opts academy.ExportOptions, workers int) int {
+	code := runExportTargets(client, targets, skipped, opts, workers)
+	if unresolved > 0 {
+		fmt.Fprintf(os.Stderr, "Incomplete batch: %d unresolved modules.\n", unresolved)
+		return 1
+	}
+	return code
 }
 
 func runExportTargets(authClient *http.Client, targets []academy.ModuleRef, preSkippedPaid int, opts academy.ExportOptions, workers int) int {
+	targets = academy.UniqueRefs(targets)
 	if workers < 1 {
 		workers = 1
 	}
@@ -645,7 +685,9 @@ func runExportTargets(authClient *http.Client, targets []academy.ModuleRef, preS
 	}
 	wg.Wait()
 	if ui.Exported > 0 {
-		_, _ = markdown.RebuildVaultIndex(opts.OutputRoot)
+		if _, err := markdown.RebuildVaultIndex(opts.OutputRoot); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not rebuild vault index: %v\n", err)
+		}
 	}
 	ui.Finish(preSkippedPaid)
 
@@ -674,9 +716,7 @@ func runBrowserLoginCLI(settings config.Settings) int {
 	}
 
 	settings.Cookies = res.AcademyCookies
-	if res.LabsToken != "" {
-		settings.LabsToken = res.LabsToken
-	}
+	settings.LabsToken = res.LabsToken
 	savedPath, err := config.Save(settings)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[!] Could not save config: %v\n", err)

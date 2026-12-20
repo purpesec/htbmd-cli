@@ -81,14 +81,16 @@ func (m *Model) openWriteupCmd(machineID int, machineName string, wu labs.Writeu
 }
 
 type labsMachinesLoadedMsg struct {
+	session    uint64
 	machines   []labs.Machine
 	activeOnly bool
 	err        error
 }
 
 type machineIntelLoadedMsg struct {
-	key   string
-	intel labs.MachineStudyIntel
+	session uint64
+	key     string
+	intel   labs.MachineStudyIntel
 }
 
 func machineIntelKey(name string) string {
@@ -118,13 +120,14 @@ func (m *Model) ensureMachineIntelCmd(mc labs.Machine) tea.Cmd {
 	}
 	m.machineIntelBusy[key] = true
 	token := m.settings.LabsToken
+	session := m.labsSession
 	return func() tea.Msg {
 		client, err := labs.NewClient(token)
 		if err != nil {
-			return machineIntelLoadedMsg{key: key, intel: labs.MachineStudyIntel{MachineName: mc.Name, Source: "none"}}
+			return machineIntelLoadedMsg{session: session, key: key, intel: labs.MachineStudyIntel{MachineName: mc.Name, Source: "none"}}
 		}
 		intel, _ := labs.FetchMachineStudyIntel(client, mc)
-		return machineIntelLoadedMsg{key: key, intel: intel}
+		return machineIntelLoadedMsg{session: session, key: key, intel: intel}
 	}
 }
 
@@ -136,6 +139,9 @@ func (m *Model) ensureCurrentMachineIntelCmd() tea.Cmd {
 }
 
 func (m *Model) applyMachineIntel(msg machineIntelLoadedMsg) {
+	if msg.session != m.labsSession {
+		return
+	}
 	delete(m.machineIntelBusy, msg.key)
 	if m.machineIntel == nil {
 		m.machineIntel = make(map[string]labs.MachineStudyIntel)
@@ -260,25 +266,27 @@ func (m Model) triggerLabsWorkspace(mc labs.Machine) (tea.Model, tea.Cmd) {
 
 func (m Model) loadLabsActiveCmd() tea.Cmd {
 	token := m.settings.LabsToken
+	session := m.labsSession
 	return func() tea.Msg {
 		client, err := labs.NewClient(token)
 		if err != nil {
-			return labsMachinesLoadedMsg{activeOnly: true, err: err}
+			return labsMachinesLoadedMsg{session: session, activeOnly: true, err: err}
 		}
 		list, err := labs.FetchActiveMachines(client)
-		return labsMachinesLoadedMsg{machines: list, activeOnly: true, err: err}
+		return labsMachinesLoadedMsg{session: session, machines: list, activeOnly: true, err: err}
 	}
 }
 
 func (m Model) loadLabsMachinesCmd() tea.Cmd {
 	token := m.settings.LabsToken
+	session := m.labsSession
 	return func() tea.Msg {
 		client, err := labs.NewClient(token)
 		if err != nil {
-			return labsMachinesLoadedMsg{err: err}
+			return labsMachinesLoadedMsg{session: session, err: err}
 		}
 		list, err := labs.FetchMachines(client)
-		return labsMachinesLoadedMsg{machines: list, err: err}
+		return labsMachinesLoadedMsg{session: session, machines: list, err: err}
 	}
 }
 
@@ -333,12 +341,8 @@ func (m Model) switchLabsTab(tab int) (tea.Model, tea.Cmd) {
 			m.screen = viewHome
 			return m, nil
 		}
-		m.statsContext = "labs"
-		m.statsMode = "labs"
 		m.returnScreen = viewHome
-		m.screen = viewStats
-		m.statsLoading = true
-		return m, m.loadStatsCmd("labs")
+		return m.startStats("labs")
 	}
 	return m, nil
 }
@@ -549,16 +553,16 @@ func (m Model) updateWriteupEditorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case 3:
 			m.wuDraft.Tags = labs.ParseTags(val)
 			m.wuDraft.UpdatedAt = time.Now().Format("2006-01-02")
-			key := labs.WriteupKey(m.wuDraft.MachineID)
+			updated, err := labs.UpdateWriteup(m.wuDraft)
+			if err != nil {
+				m.labsNotice = "[!] Error guardando writeups.json: " + err.Error()
+				return m, nil
+			}
+			m.writeups = updated
 			if m.wuDraft.HasLinks() {
-				m.writeups[key] = m.wuDraft
 				m.labsNotice = fmt.Sprintf("[+] Enlaces guardados para %s!", m.wuDraft.MachineName)
 			} else {
-				delete(m.writeups, key)
 				m.labsNotice = fmt.Sprintf("[*] Enlaces eliminados para %s.", m.wuDraft.MachineName)
-			}
-			if err := labs.SaveWriteups(m.writeups); err != nil {
-				m.labsNotice = "[!] Error guardando writeups.json: " + err.Error()
 			}
 			m.wuEditingStep = 0
 			m.wuInput.Blur()
@@ -951,8 +955,12 @@ func (m Model) updateLabsWriteupsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.labsNotice = "[*] Writeup oficial HTB (no editable con [x]; usa [l] para reemplazarlo)."
 				return m, nil
 			}
-			delete(m.writeups, key)
-			_ = labs.SaveWriteups(m.writeups)
+			updated, err := labs.UpdateWriteup(labs.WriteupEntry{MachineID: e.MachineID})
+			if err != nil {
+				m.labsNotice = "[!] Error guardando writeups.json: " + err.Error()
+				return m, nil
+			}
+			m.writeups = updated
 			m.rebuildWriteupsList()
 			m.rebuildLabsMachines()
 			m.labsNotice = "[*] Enlace local eliminado de " + e.MachineName

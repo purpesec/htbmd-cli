@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/purpesec/htbmd-cli/internal/markdown"
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 type ModuleAuthor struct {
@@ -29,7 +30,7 @@ type ModuleData struct {
 	Slug             string        `json:"slug"`
 	State            string        `json:"state"`
 	IsUnlocked       *bool         `json:"is_unlocked"`
-	CubesToUnlock    FlexInt       `json:"cubes_to_unlock"`
+	CubesToUnlock    cubePrice     `json:"cubes_to_unlock"`
 	Progress         FlexInt       `json:"progress"`
 	Category         FlexCategory  `json:"category"`
 	Difficulty       FlexLabel     `json:"difficulty"`
@@ -49,6 +50,7 @@ type ExportOptions struct {
 	LocalImages    bool
 	EmbedImages    bool
 	GeneratePDF    bool
+	RequirePDF     bool
 	AutoUnlock     bool
 	SkipExisting   bool
 	OutputRoot     string
@@ -117,13 +119,16 @@ func fetchSectionContent(client *http.Client, baseURL, moduleID string, sectionI
 	sectionReferer := fmt.Sprintf("%s/app/module/%s/section/%d", base, moduleID, sectionID)
 	var resp struct {
 		Data struct {
-			Content string `json:"content"`
+			Content *string `json:"content"`
 		} `json:"data"`
 	}
 	if err := getJSON(client, apiURL, sectionReferer, fmt.Sprintf("section %d", sectionID), &resp); err != nil {
 		return "", err
 	}
-	return strings.ReplaceAll(resp.Data.Content, "\r\n", "\n"), nil
+	if resp.Data.Content == nil {
+		return "", fmt.Errorf("section %d returned no content field", sectionID)
+	}
+	return strings.ReplaceAll(*resp.Data.Content, "\r\n", "\n"), nil
 }
 
 // ExportModule downloads a module (auto-unlocking free ones if enabled) and writes
@@ -180,6 +185,36 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		targetDir = filepath.Join(targetDir, markdown.SanitizeFilename(areaDir), slug)
 	}
 
+	lang := strings.ToLower(strings.TrimSpace(opts.Lang))
+	if lang == "" {
+		lang = "en"
+	}
+	if Slugify(lang) != lang {
+		return res, fmt.Errorf("invalid language code %q", opts.Lang)
+	}
+	source := fmt.Sprintf("%s/app/module/%s", strings.TrimRight(baseURL, "/"), module.ID)
+	// Preserve the first export's conventional name and keep other languages
+	// (including their local images) separate from it.
+	imageID := module.ID
+	metaFor := func(name string) (markdown.FrontmatterMeta, error) {
+		return markdown.ReadExportMeta(filepath.Join(targetDir, name+".md"))
+	}
+	matches := func(m markdown.FrontmatterMeta) bool {
+		return m.ModuleID == module.ID && m.Lang == lang && m.URL == source
+	}
+	existing, readErr := metaFor(title)
+	if readErr == nil && !matches(existing) {
+		imageID += "-" + lang
+		title += "-" + imageID
+		existing, readErr = metaFor(title)
+		if readErr == nil && !matches(existing) {
+			return res, fmt.Errorf("refusing to replace unrelated document %q", title)
+		}
+	}
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return res, readErr
+	}
+	res.Title = title
 	outFile := filepath.Join(targetDir, title+".md")
 	embeddedFile := filepath.Join(targetDir, title+"-embedded.md")
 	pdfFile := filepath.Join(targetDir, title+".pdf")
@@ -191,8 +226,17 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		res.PDFPath = pdfFile
 	}
 
-	if opts.SkipExisting && markdown.FileNonEmpty(outFile) && (!opts.EmbedImages || markdown.FileNonEmpty(embeddedFile)) {
-		if !opts.GeneratePDF || markdown.FileNonEmpty(pdfFile) {
+	reusable := opts.SkipExisting && matches(existing) && existing.Slug == slug &&
+		existing.LocalImages == opts.LocalImages
+	if reusable && opts.LocalImages {
+		reusable = markdown.HasLocalImages(outFile)
+	}
+	if reusable && opts.EmbedImages {
+		embedded, err := markdown.ReadExportMeta(embeddedFile)
+		reusable = err == nil && matches(embedded) && embedded.Slug == slug
+	}
+	if reusable {
+		if !opts.GeneratePDF || artifactCurrent(outFile, pdfFile) {
 			res.SkippedExists = true
 			return res, nil
 		}
@@ -206,6 +250,9 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 			if pdfErr != nil {
 				res.PDFPath = ""
 				res.PDFWarning = pdfErr.Error()
+				if opts.RequirePDF {
+					return res, pdfErr
+				}
 			} else {
 				res.PDFEngine = engine
 			}
@@ -214,8 +261,11 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	}
 
 	if isModuleLocked(meta) {
-		if meta.CubesToUnlock > 0 {
-			return res, &ErrModuleLockedPaid{ModuleID: module.ID, ModuleName: meta.Name, Cubes: int(meta.CubesToUnlock)}
+		if !meta.CubesToUnlock.free() {
+			if meta.CubesToUnlock.value == nil {
+				return res, fmt.Errorf("module %s has no confirmed price; unlock it manually", module.ID)
+			}
+			return res, &ErrModuleLockedPaid{ModuleID: module.ID, ModuleName: meta.Name, Cubes: *meta.CubesToUnlock.value}
 		}
 		if !opts.AutoUnlock {
 			return res, fmt.Errorf("module %q (ID %s) is locked (Free / 0 Cubes); unlock it or enable -auto_unlock", meta.Name, module.ID)
@@ -251,14 +301,15 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	firstContent, err := fetchSectionContent(client, baseURL, module.ID, sections[0].ID, opts.Lang)
 	if err != nil {
 		var statusErr *HTTPStatusError
-		if !res.AutoUnlocked && opts.AutoUnlock && meta.CubesToUnlock == 0 &&
+		if !res.AutoUnlocked && opts.AutoUnlock && meta.CubesToUnlock.free() &&
 			errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusForbidden {
 			setStage("unlock")
-			if unlockErr := unlockModule(client, baseURL, module.ID); unlockErr == nil {
-				res.AutoUnlocked = true
-				setStage("sec")
-				firstContent, err = fetchSectionContent(client, baseURL, module.ID, sections[0].ID, opts.Lang)
+			if unlockErr := unlockModule(client, baseURL, module.ID); unlockErr != nil {
+				return res, unlockErr
 			}
+			res.AutoUnlocked = true
+			setStage("sec")
+			firstContent, err = fetchSectionContent(client, baseURL, module.ID, sections[0].ID, opts.Lang)
 		}
 		if err != nil {
 			return res, err
@@ -303,6 +354,16 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		}
 	}
 
+	hasContent := false
+	for _, page := range pagesContent {
+		if strings.TrimSpace(page) != "" {
+			hasContent = true
+			break
+		}
+	}
+	if !hasContent {
+		return res, fmt.Errorf("module %s returned only empty sections", module.ID)
+	}
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		return res, fmt.Errorf("could not create output directory %s: %w", targetDir, err)
 	}
@@ -310,7 +371,7 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	var localSections, embeddedSections []string
 	if opts.LocalImages || opts.EmbedImages {
 		setStage("img")
-		localSections, embeddedSections, err = markdown.ProcessImagesForVariants(pagesContent, module.ID, targetDir, opts.LocalImages, opts.EmbedImages)
+		localSections, embeddedSections, err = markdown.ProcessImagesForVariants(pagesContent, imageID, targetDir, opts.LocalImages, opts.EmbedImages)
 		if err != nil {
 			return res, err
 		}
@@ -319,28 +380,30 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 	}
 
 	fmMeta := markdown.FrontmatterMeta{
-		Title:      title,
-		ModuleID:   module.ID,
-		Area:       res.Area,
-		Difficulty: string(meta.Difficulty),
-		URL:        fmt.Sprintf("%s/app/module/%s", strings.TrimRight(baseURL, "/"), module.ID),
-		Lang:       opts.Lang,
+		Title:       title,
+		ModuleID:    module.ID,
+		Area:        res.Area,
+		Difficulty:  string(meta.Difficulty),
+		URL:         source,
+		Lang:        lang,
+		Slug:        slug,
+		LocalImages: opts.LocalImages,
 	}
 
 	localBody := markdown.Clean(localSections)
 	localMD := markdown.PrependFrontmatter(localBody, fmMeta)
-	if err := os.WriteFile(outFile, []byte(localMD), 0644); err != nil {
-		return res, fmt.Errorf("could not write %s: %w", outFile, err)
-	}
-
 	pdfSourceMD := localBody
 	if opts.EmbedImages {
 		embeddedBody := markdown.Clean(embeddedSections)
 		embeddedMD := markdown.PrependFrontmatter(embeddedBody, fmMeta)
-		if err := os.WriteFile(embeddedFile, []byte(embeddedMD), 0644); err != nil {
+		if err := storage.WriteFile(embeddedFile, []byte(embeddedMD)); err != nil {
 			return res, fmt.Errorf("could not write %s: %w", embeddedFile, err)
 		}
 		pdfSourceMD = embeddedBody
+	}
+	// Publish the main document last; it identifies the export to the index.
+	if err := storage.WriteFile(outFile, []byte(localMD)); err != nil {
+		return res, fmt.Errorf("could not write %s: %w", outFile, err)
 	}
 
 	if opts.GeneratePDF {
@@ -349,10 +412,22 @@ func ExportModuleWithBase(client *http.Client, baseURL string, module ModuleRef,
 		if pdfErr != nil {
 			res.PDFPath = ""
 			res.PDFWarning = pdfErr.Error()
+			if opts.RequirePDF {
+				return res, pdfErr
+			}
 		} else {
 			res.PDFEngine = engine
 		}
 	}
 
 	return res, nil
+}
+
+func artifactCurrent(source, output string) bool {
+	src, err := os.Stat(source)
+	if err != nil {
+		return false
+	}
+	out, err := os.Stat(output)
+	return err == nil && out.Mode().IsRegular() && out.Size() > 0 && !out.ModTime().Before(src.ModTime())
 }

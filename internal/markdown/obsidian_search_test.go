@@ -27,6 +27,11 @@ func TestFrontmatterPrependStripAndVaultIndex(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	for _, name := range []string{"INDEX.md", "Notes.md", "HTB-Labs-PORTFOLIO.md"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("personal"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	modDir := filepath.Join(root, "Offensive", "network-enumeration")
 	if err := os.MkdirAll(modDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -47,6 +52,21 @@ func TestFrontmatterPrependStripAndVaultIndex(t *testing.T) {
 		t.Fatalf("could not read INDEX.md: %v", err)
 	}
 	idx := string(idxRaw)
+	if !strings.Contains(idx, "total_modules: 1\n") || strings.Contains(idx, "Notes") {
+		t.Fatalf("unrelated documents in index: %s", idx)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "INDEX.md")); err != nil || string(raw) != "personal" {
+		t.Fatal("personal index was changed")
+	}
+	if _, err := RebuildVaultIndex(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(idxPath, []byte("personal"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RebuildVaultIndex(root); err == nil {
+		t.Fatal("unsigned index was overwritten")
+	}
 	if !strings.Contains(idx, "[[Offensive/network-enumeration/Network Enumeration|Network Enumeration]]") || !strings.Contains(idx, "[PDF]") {
 		t.Fatalf("unexpected INDEX.md:\n%s", idx)
 	}

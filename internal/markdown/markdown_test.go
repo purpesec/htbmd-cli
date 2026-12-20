@@ -1,13 +1,52 @@
 package markdown
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestPDFEngineFailureKeepsPreviousFile(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("isolated Linux PATH")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("HTB_BROWSER", "")
+	path := filepath.Join(dir, "module.pdf")
+	if err := os.WriteFile(path, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "weasyprint"), []byte("#!/bin/sh\necho partial > \"$2\"\necho example-failure >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ConvertToPDF("test", "test", dir, path)
+	if err == nil || errors.Is(err, ErrNoPDFEngine) || !strings.Contains(err.Error(), "example-failure") {
+		t.Fatalf("lost engine error: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "previous" {
+		t.Fatal("replaced a valid PDF after renderer failure")
+	}
+}
+
+func TestUnavailableImageIsReported(t *testing.T) {
+	s := httptest.NewServer(http.NotFoundHandler())
+	defer s.Close()
+	if _, _, err := ProcessImagesForVariants([]string{"![img](" + s.URL + "/missing.png)"}, "1", t.TempDir(), true, true); err == nil {
+		t.Fatal("missing image reported as embedded")
+	}
+}
+
+func TestInlineCodeInsideLink(t *testing.T) {
+	if got := ToHTML("[`value`](https://example.org)"); !strings.Contains(got, "<code>value</code>") || strings.ContainsRune(got, 0) {
+		t.Fatalf("unexpected HTML %q", got)
+	}
+}
 
 func TestSafeImageExtensionAndFencedProtection(t *testing.T) {
 	if ext := SafeImageExtension("https://cdn.example/img.png?token=abc#frag"); ext != ".png" {

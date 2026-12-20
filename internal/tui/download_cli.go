@@ -177,6 +177,9 @@ func (u *CLIDownloadUI) LogSuccess(res academy.ExportResult, dur time.Duration) 
 		p.dim, u.done, u.total, p.rst, p.htb, p.rst, p.dim, res.ModuleID, p.rst,
 		u.areaColoredTag(res.Area), Truncate(res.Title, 34), p.dim, res.SectionCount, p.rst,
 		badges.String(), p.dim, dur.Seconds(), p.rst, unlockTag)
+	if res.PDFWarning != "" {
+		fmt.Fprintf(u.w, "    PDF: %s\n", res.PDFWarning)
+	}
 	if u.interactive && !u.stopped && u.done < u.total {
 		u.drawStatusLineLocked()
 	}

@@ -9,6 +9,43 @@ import (
 	"testing"
 )
 
+func TestWriteupFailuresPreserveOriginal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := WriteupsFilePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveWriteupsTo(filepath.Dir(path), WriteupStore{}); err == nil {
+		t.Fatal("writing over directory reported success")
+	}
+	if err := os.WriteFile(path, []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateWriteup(WriteupEntry{MachineID: 1, BlogURL: "https://example.org"}); err == nil {
+		t.Fatal("accepted a corrupt collection")
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "{broken" {
+		t.Fatal("corrupted original was overwritten")
+	}
+}
+
+func TestMachineCacheBoundToSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := SaveMachinesCache([]Machine{{ID: 1, UserOwned: true}}, "account-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMachinesCache("account-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadMachinesCache("account-b"); !os.IsNotExist(err) {
+		t.Fatal("cache reused across accounts")
+	}
+}
+
 func TestFetchMachinesWithBaseActiveAndRetired(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -288,6 +288,28 @@ func unlockModule(client *http.Client, baseURL, moduleID string) error {
 	return fmt.Errorf("could not unlock module %s after CSRF refresh", moduleID)
 }
 
+// A missing or unrecognised price must never be interpreted as free. Unlike
+// progress fields, prices cannot be rounded, negative or percentages.
+type cubePrice struct {
+	value *int
+}
+
+func (p *cubePrice) UnmarshalJSON(raw []byte) error {
+	p.value = nil
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return nil
+	}
+	n, err := strconv.ParseUint(number.String(), 10, strconv.IntSize-1)
+	if err == nil {
+		v := int(n)
+		p.value = &v
+	}
+	return nil
+}
+
+func (p cubePrice) free() bool { return p.value != nil && *p.value == 0 }
+
 // FlexInt decodes a JSON integer, float (rounded), or quoted numeric string.
 type FlexInt int
 

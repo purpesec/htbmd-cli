@@ -99,6 +99,7 @@ type catalogueLoadedMsg struct {
 	requestID uint64
 	modules   []academy.Module
 	usedAuth  bool
+	warning   string
 	err       error
 }
 
@@ -109,9 +110,10 @@ type pathsLoadedMsg struct {
 }
 
 type statsLoadedMsg struct {
-	mode    string
-	content string
-	err     error
+	requestID uint64
+	mode      string
+	content   string
+	err       error
 }
 
 type dlEventMsg struct {
@@ -195,6 +197,8 @@ type Model struct {
 	statsContext string // "academy" or "labs"
 	statsMode    string // "academy", "labs", "all"
 	statsLoading bool
+	statsID      uint64
+	labsSession  uint64
 	statsView    viewport.Model
 	statsReady   bool
 
@@ -386,7 +390,7 @@ func newModel(settings config.Settings, startConfig bool, forcePublic bool) Mode
 		m.catalogueID = 1
 		m.bgSyncing = true
 	}
-	if cachedMachines, err := labs.LoadMachinesCache(); err == nil && len(cachedMachines) > 0 {
+	if cachedMachines, err := labs.LoadMachinesCache(settings.LabsToken); err == nil && len(cachedMachines) > 0 {
 		m.labsMachines = cachedMachines
 		m.rebuildLabsMachines()
 	}
@@ -441,8 +445,11 @@ func (m Model) loadCatalogueCmd() tea.Cmd {
 				authClient = c
 			}
 		}
-		mods, usedAuth, err := academy.LoadCatalogue(pubClient, authClient, forcePublic, true)
-		return catalogueLoadedMsg{requestID: id, modules: mods, usedAuth: usedAuth, err: err}
+		mods, usedAuth, warning, err := academy.LoadCatalogue(pubClient, authClient, forcePublic, true)
+		if !forcePublic && settings.Cookies != "" && authClient == nil {
+			warning = "Cookie inválida. Mostrando el catálogo público."
+		}
+		return catalogueLoadedMsg{requestID: id, modules: mods, usedAuth: usedAuth, warning: warning, err: err}
 	}
 }
 
@@ -459,8 +466,16 @@ func (m Model) loadPathsCmd() tea.Cmd {
 	}
 }
 
+func (m Model) startStats(mode string) (tea.Model, tea.Cmd) {
+	m.statsID++
+	m.statsMode, m.statsContext = mode, mode
+	m.screen, m.statsLoading = viewStats, true
+	return m, m.loadStatsCmd(mode)
+}
+
 func (m Model) loadStatsCmd(mode string) tea.Cmd {
 	settings := m.settings
+	id := m.statsID
 	return func() tea.Msg {
 		var buf bytes.Buffer
 		wantAcad := mode == "academy" || mode == "all"
@@ -483,7 +498,7 @@ func (m Model) loadStatsCmd(mode string) tea.Cmd {
 			if settings.LabsToken == "" {
 				fmt.Fprintln(&buf, "\n  [!] HTB Labs requires HTB_LABS_TOKEN.")
 				fmt.Fprintln(&buf, "      1) Generate an App Token at: https://app.hackthebox.com/profile/settings")
-				fmt.Fprintln(&buf, "      2) Press [c] (or Ctrl-E -> [8]) to save your token in .env.")
+				fmt.Fprintln(&buf, "      2) Press [c] (or Ctrl-E -> [9]) to save your token in .env.")
 			} else if client, err := labs.NewClient(settings.LabsToken); err != nil {
 				fmt.Fprintf(&buf, "\n  [!] HTB Labs token error: %v\n", err)
 			} else if rep, err := labs.FetchProgress(client); err != nil {
@@ -494,9 +509,9 @@ func (m Model) loadStatsCmd(mode string) tea.Cmd {
 			}
 		}
 		if !gotAny && buf.Len() == 0 {
-			return statsLoadedMsg{mode: mode, err: fmt.Errorf("no progress data available")}
+			return statsLoadedMsg{requestID: id, mode: mode, err: fmt.Errorf("no progress data available")}
 		}
-		return statsLoadedMsg{mode: mode, content: buf.String()}
+		return statsLoadedMsg{requestID: id, mode: mode, content: buf.String()}
 	}
 }
 
@@ -517,6 +532,7 @@ func dlTickCmd() tea.Cmd {
 }
 
 func (m *Model) startExport(title string, refs []academy.ModuleRef, preSkippedPaid int) tea.Cmd {
+	refs = academy.UniqueRefs(refs)
 	if len(refs) == 0 {
 		m.statusMsg = "No unlocked/free modules to download."
 		return nil
@@ -573,7 +589,7 @@ func (m *Model) startExport(title string, refs []academy.ModuleRef, preSkippedPa
 			LocalImages:    settings.LocalImages,
 			EmbedImages:    settings.EmbedImages,
 			GeneratePDF:    settings.GeneratePDF,
-			AutoUnlock:     true,
+			AutoUnlock:     settings.AutoUnlock,
 			SkipExisting:   len(refs) > 1,
 			OutputRoot:     settings.OutputDir,
 			OrganizeByArea: true,
@@ -917,6 +933,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case labsMachinesLoadedMsg:
+		if msg.session != m.labsSession {
+			return m, nil
+		}
 		if msg.activeOnly {
 			m.labsLoading = false
 			if msg.err == nil && len(m.labsMachines) == 0 && len(msg.machines) > 0 {
@@ -934,7 +953,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.labsMachines = msg.machines
 		m.labsSyncedOnce = true
-		_ = labs.SaveMachinesCache(msg.machines)
+		if err := labs.SaveMachinesCache(msg.machines, m.settings.LabsToken); err != nil {
+			m.labsNotice = "[!] " + err.Error()
+		}
 		m.rebuildLabsMachines()
 		m.rebuildWriteupsList()
 		return m, nil
@@ -953,6 +974,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case statsLoadedMsg:
+		if m.screen != viewStats || msg.requestID != m.statsID || msg.mode != m.statsMode {
+			return m, nil
+		}
 		m.statsLoading = false
 		if !m.statsReady {
 			m.statsView = viewport.New(max(40, m.width-4), max(10, m.height-7))
@@ -991,12 +1015,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.homeNotice = notice
 			return m, nil
 		}
-		m.changeAcademySession(msg.result.AcademyCookies)
-		if msg.result.LabsToken != "" {
-			m.settings.LabsToken = msg.result.LabsToken
-		}
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
+		next := m.settings
+		next.Cookies, next.LabsToken = msg.result.AcademyCookies, msg.result.LabsToken
+		if !m.persistSettings(next) {
+			m.homeNotice = m.cfgNotice
+			return m, nil
 		}
 		var notice string
 		if msg.result.LabsToken != "" {
@@ -1079,8 +1102,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.dlFinishedAt = time.Now()
 			m.dlActiveStages = make(map[string]string)
 			if m.dlExported > 0 {
-				if _, err := markdown.RebuildVaultIndex(m.settings.OutputDir); err == nil {
-					m.dlOpenNotice = "[+] INDEX.md actualizado (listo para Obsidian)"
+				if path, err := markdown.RebuildVaultIndex(m.settings.OutputDir); err != nil {
+					m.dlOpenNotice = "[!] Error actualizando el índice: " + err.Error()
+				} else if path != "" {
+					m.dlOpenNotice = "[+] " + filepath.Base(path) + " actualizado (listo para Obsidian)"
 				}
 			}
 			cmd := m.scanDownloadsCmd()
@@ -1479,11 +1504,7 @@ func (m Model) switchDownloadTab(tab int) (tea.Model, tea.Cmd) {
 			m.statusMsg = "Inicia sesion primero (Menu -> [1] Login SSO) para ver tu progreso Academy."
 			return m, nil
 		}
-		m.statsContext = "academy"
-		m.statsMode = "academy"
-		m.screen = viewStats
-		m.statsLoading = true
-		return m, m.loadStatsCmd("academy")
+		return m.startStats("academy")
 	}
 	return m, nil
 }
@@ -1748,15 +1769,17 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		m.settings.Lang = config.SupportedLanguages[idx].Code
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
+		next := m.settings
+		next.Lang = config.SupportedLanguages[idx].Code
+		if !m.persistSettings(next) {
+			m.statusMsg = m.cfgNotice
 		}
 		return m, nil
 	case "ctrl+p":
-		m.settings.GeneratePDF = !m.settings.GeneratePDF
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
+		next := m.settings
+		next.GeneratePDF = !next.GeneratePDF
+		if !m.persistSettings(next) {
+			m.statusMsg = m.cfgNotice
 		}
 		return m, nil
 	case "tab", " ":
@@ -1793,9 +1816,7 @@ func (m Model) updateBrowserKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "ctrl+t":
 		m.returnScreen = viewBrowser
-		m.screen = viewStats
-		m.statsLoading = true
-		return m, m.loadStatsCmd(m.statsMode)
+		return m.switchDownloadTab(4)
 	case "ctrl+b":
 		return m.switchDownloadTab(2)
 	case "enter":
@@ -2049,8 +2070,7 @@ func (m Model) updateStatsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "r":
-		m.statsLoading = true
-		return m, m.loadStatsCmd(m.statsMode)
+		return m.startStats(m.statsMode)
 	case "c", "ctrl+e":
 		m.returnScreen = viewHome
 		m.screen = viewConfig
@@ -2100,6 +2120,39 @@ func (m *Model) startBrowserLogin() tea.Cmd {
 	return waitLoginEventCmd(ch)
 }
 
+func (m *Model) persistSettings(next config.Settings) bool {
+	path, err := config.Save(next)
+	if err != nil {
+		m.cfgNotice = "[!] No se pudo guardar: " + err.Error()
+		return false
+	}
+	if next.Cookies != m.settings.Cookies || next.LabsToken != m.settings.LabsToken {
+		m.statsID++
+		m.statsReady, m.statsLoading = false, false
+		m.statsView = viewport.Model{}
+	}
+	if next.LabsToken != m.settings.LabsToken {
+		m.labsSession++
+		m.labsMachines, m.labsFiltered = nil, nil
+		m.machineIntel, m.machineIntelBusy = nil, nil
+		m.labsLoading, m.labsBgSyncing, m.labsSyncedOnce = false, false, false
+		m.labsCursor, m.labsScroll = 0, 0
+		m.rebuildWriteupsList()
+	}
+	m.changeAcademySession(next.Cookies)
+	next.EnvPath = path
+	m.settings = next
+	m.cfgNotice = "[+] Configuración guardada."
+	return true
+}
+
+func (m *Model) closeConfigInput() {
+	m.cfgEditingField = 0
+	m.cfgInput.Reset()
+	m.cfgInput.Blur()
+	m.cfgInput.EchoMode = textinput.EchoNormal
+}
+
 func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.cfgLoginRunning {
 		switch strings.ToLower(msg.String()) {
@@ -2123,48 +2176,43 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "ctrl+c":
 			return m, tea.Quit
 		case "esc":
-			m.cfgEditingField = 0
-			m.cfgInput.Blur()
+			m.closeConfigInput()
 			return m, nil
 		case "enter":
 			val := strings.TrimSpace(m.cfgInput.Value())
-			var cmd tea.Cmd
+			if val == "" {
+				m.closeConfigInput()
+				return m, nil
+			}
+			next := m.settings
 			switch m.cfgEditingField {
 			case 2:
-				if val != "" {
-					ck, loadedPath, err := config.NormalizeCookieInput(val)
-					if err != nil {
-						m.cfgNotice = "[!] " + err.Error()
-					} else {
-						m.changeAcademySession(ck)
-						if loadedPath != "" {
-							m.settings.EnvPath = loadedPath
-						}
-						m.cfgNotice = "[+] Cookie updated and saved."
-					}
+				ck, _, err := config.NormalizeCookieInput(val)
+				if err != nil {
+					m.cfgNotice = "[!] " + err.Error()
+					return m, nil
 				}
+				next.Cookies = ck
 			case 7:
-				if val != "" {
-					m.settings.OutputDir = config.ExpandHome(config.TrimQuotes(val))
-					m.localMap = nil
-					cmd = m.scanDownloadsCmd()
-					m.cfgNotice = "[+] Output directory updated."
-				}
+				next.OutputDir = config.ExpandHome(config.TrimQuotes(val))
 			case 9:
 				if strings.EqualFold(val, "clear") {
-					m.settings.LabsToken = ""
-					m.cfgNotice = "[*] HTB Labs token cleared."
-				} else if val != "" {
-					m.settings.LabsToken = config.NormalizeLabsToken(val)
-					m.cfgNotice = "[+] HTB Labs token saved."
+					next.LabsToken = ""
+				} else {
+					next.LabsToken = config.NormalizeLabsToken(val)
 				}
 			}
-			if p, err := config.Save(m.settings); err == nil {
-				m.settings.EnvPath = p
+			changedDir := next.OutputDir != m.settings.OutputDir
+			if !m.persistSettings(next) {
+				return m, nil
 			}
-			m.cfgEditingField = 0
-			m.cfgInput.Blur()
-			return m, cmd
+			m.closeConfigInput()
+			if changedDir {
+				m.localMap = nil
+				cmd := m.scanDownloadsCmd()
+				return m, cmd
+			}
+			return m, nil
 		}
 		var cmd tea.Cmd
 		m.cfgInput, cmd = m.cfgInput.Update(msg)
@@ -2175,9 +2223,6 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "enter", "esc":
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
-		}
 		if m.returnScreen == viewBrowser {
 			m.searchActive = false
 			m.searchInput.Blur()
@@ -2194,6 +2239,7 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case "2":
 		m.cfgEditingField = 2
+		m.cfgInput.EchoMode = textinput.EchoPassword
 		m.cfgInput.SetValue("")
 		m.cfgInput.Placeholder = "Paste htb_academy_session, Cookie-Editor JSON, or .env path..."
 		m.cfgInput.Focus()
@@ -2206,29 +2252,25 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		m.settings.Lang = config.SupportedLanguages[idx].Code
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
-		}
-		m.cfgNotice = "[+] Language: " + config.LangLabel(m.settings.Lang)
-		return m, nil
-	case "4":
-		m.settings.LocalImages = !m.settings.LocalImages
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
+		next := m.settings
+		next.Lang = config.SupportedLanguages[idx].Code
+		if m.persistSettings(next) {
+			m.cfgNotice = "[+] Language: " + config.LangLabel(m.settings.Lang)
 		}
 		return m, nil
-	case "5":
-		m.settings.EmbedImages = !m.settings.EmbedImages
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
+	case "4", "5", "6", "8":
+		next := m.settings
+		switch msg.String() {
+		case "4":
+			next.LocalImages = !next.LocalImages
+		case "5":
+			next.EmbedImages = !next.EmbedImages
+		case "6":
+			next.GeneratePDF = !next.GeneratePDF
+		case "8":
+			next.Workers = (next.Workers % 8) + 1
 		}
-		return m, nil
-	case "6":
-		m.settings.GeneratePDF = !m.settings.GeneratePDF
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
-		}
+		m.persistSettings(next)
 		return m, nil
 	case "7":
 		m.cfgEditingField = 7
@@ -2236,14 +2278,9 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfgInput.Placeholder = "~/HTB-Academy"
 		m.cfgInput.Focus()
 		return m, nil
-	case "8":
-		m.settings.Workers = (m.settings.Workers % 8) + 1
-		if p, err := config.Save(m.settings); err == nil {
-			m.settings.EnvPath = p
-		}
-		return m, nil
 	case "9":
 		m.cfgEditingField = 9
+		m.cfgInput.EchoMode = textinput.EchoPassword
 		m.cfgInput.SetValue("")
 		m.cfgInput.Placeholder = "Paste HTB Labs App Token (or type 'clear')..."
 		m.cfgInput.Focus()

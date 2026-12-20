@@ -446,7 +446,7 @@ func (m Model) renderTargetInfo(w int) string {
 			"  Dump all open/free modules",
 			"  in " + row.area + " (parallel).",
 			"",
-			stDim.Render("[+] Auto-unlocks free (0c)"),
+			stDim.Render("Auto-unlock (0c): ") + boolStyled(m.settings.AutoUnlock),
 			stDim.Render("[-] Skips paid Cubes safely"),
 			stDim.Render("[*] Skips existing files"),
 			stDim.Render("[+] Out: .md, -embedded, .pdf"),
@@ -471,7 +471,7 @@ func (m Model) renderTargetInfo(w int) string {
 	if mod.Unlocked || (mod.State != "" && !strings.EqualFold(mod.State, "locked")) {
 		accessFmt = stGreen.Render("[+] UNLOCKED")
 	} else if mod.CostCubes != nil && *mod.CostCubes == 0 {
-		accessFmt = stYellow.Render("[*] FREE (auto-unlock)")
+		accessFmt = stYellow.Render("[*] FREE (0c)")
 	} else if mod.CostCubes != nil {
 		accessFmt = stRed.Render(fmt.Sprintf("[-] LOCKED (%dc · skip)", *mod.CostCubes))
 	}

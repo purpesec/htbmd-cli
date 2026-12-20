@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 // WriteupEntry links an HTB Labs machine to the user's personal blog writeup, YouTube video, and technique tags.
@@ -62,14 +63,29 @@ func LoadWriteupsFrom(path string) (WriteupStore, error) {
 		return make(WriteupStore), err
 	}
 	if store == nil {
-		store = make(WriteupStore)
+		return nil, fmt.Errorf("expected a writeup collection in %s", path)
 	}
 	return store, nil
 }
 
-// SaveWriteups persists the user's writeups store atomically.
-func SaveWriteups(store WriteupStore) error {
-	return SaveWriteupsTo(WriteupsFilePath(), store)
+// UpdateWriteup re-reads the store before editing. Only a missing file is
+// considered empty; an invalid or unreadable file must never be overwritten.
+func UpdateWriteup(entry WriteupEntry) (WriteupStore, error) {
+	path := WriteupsFilePath()
+	store, err := LoadWriteupsFrom(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	key := WriteupKey(entry.MachineID)
+	if entry.HasLinks() {
+		store[key] = entry
+	} else {
+		delete(store, key)
+	}
+	if err := SaveWriteupsTo(path, store); err != nil {
+		return nil, err
+	}
+	return store, nil
 }
 
 // SaveWriteupsTo persists a writeups store to an explicit path.
@@ -81,15 +97,7 @@ func SaveWriteupsTo(path string, store WriteupStore) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.WriteFile(path, raw, 0o600)
-		_ = os.Remove(tmp)
-	}
-	return nil
+	return storage.WriteFile(path, raw)
 }
 
 // WriteupKey returns the canonical map key for a machine ID.

@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/purpesec/htbmd-cli/internal/storage"
 )
 
 // Settings holds all persisted and runtime user preferences for htbmd.
@@ -23,6 +25,10 @@ type Settings struct {
 	GeneratePDF bool
 	OutputDir   string
 	Workers     int
+	AutoUnlock  bool // Runtime opt-in only; never persisted.
+	// Automatically discovered project files are read-only. Only -env opts
+	// into modifying one; never persist inherited credentials into a project.
+	localOverride bool
 }
 
 // SupportedLanguages lists HTB Academy's supported translation codes.
@@ -157,38 +163,43 @@ func Load(explicitEnvPath string) (Settings, error) {
 		return s, nil
 	}
 
-	candidates := []string{".env", DefaultEnvPath()}
-	loadedLocal := false
-	for i, c := range candidates {
-		if vals, err := ParseEnvFile(c); err == nil {
-			if abs, absErr := filepath.Abs(c); absErr == nil {
-				s.EnvPath = abs
-			} else {
-				s.EnvPath = c
-			}
-			applyEnvValues(&s, vals)
-			loadedLocal = (i == 0)
-			break
-		}
+	if vals, err := ParseEnvFile(DefaultEnvPath()); err == nil {
+		s.EnvPath = DefaultEnvPath()
+		applyEnvValues(&s, vals)
+	} else if !os.IsNotExist(err) {
+		return s, err
 	}
-
-	// If a local ./.env omitted HTB_COOKIES or HTB_LABS_TOKEN, inherit them from the global config.
-	if loadedLocal && (s.Cookies == "" || s.LabsToken == "") {
-		if gVals, err := ParseEnvFile(DefaultEnvPath()); err == nil {
-			if s.Cookies == "" {
-				if v := gVals["HTB_COOKIES"]; v != "" {
-					s.Cookies = v
+	if vals, err := ParseEnvFile(".env"); err == nil {
+		for k := range vals {
+			if isSetting(k) {
+				local, err := filepath.Abs(".env")
+				if err != nil {
+					return s, err
 				}
-			}
-			if s.LabsToken == "" {
-				if v := strings.TrimSpace(gVals["HTB_LABS_TOKEN"]); v != "" {
-					s.LabsToken = v
+				s.EnvPath = local
+				s.localOverride = local != DefaultEnvPath()
+				// An empty legacy local token inherits the global token.
+				if strings.TrimSpace(vals["HTB_LABS_TOKEN"]) == "" {
+					delete(vals, "HTB_LABS_TOKEN")
 				}
+				applyEnvValues(&s, vals)
+				break
 			}
 		}
+	} else if !os.IsNotExist(err) {
+		return s, err
 	}
 
 	return s, nil
+}
+
+func isSetting(key string) bool {
+	switch key {
+	case "HTB_COOKIES", "HTB_LABS_TOKEN", "HTB_LANG", "HTB_LOCAL_IMAGES",
+		"HTB_EMBED_IMAGES", "HTB_PDF", "HTB_OUTPUT_DIR", "HTB_WORKERS":
+		return true
+	}
+	return false
 }
 
 func applyEnvValues(s *Settings, env map[string]string) {
@@ -222,6 +233,9 @@ func applyEnvValues(s *Settings, env map[string]string) {
 
 // Save writes settings to s.EnvPath (or DefaultEnvPath if empty) with 0600 permissions.
 func Save(s Settings) (string, error) {
+	if s.localOverride {
+		return "", fmt.Errorf("local HTB settings are read-only; use -env .env to edit them explicitly")
+	}
 	target := s.EnvPath
 	if target == "" {
 		target = DefaultEnvPath()
@@ -240,8 +254,12 @@ func Save(s Settings) (string, error) {
 		outDir = DefaultOutputDir()
 	}
 
-	content := fmt.Sprintf(`# htbmd — HTB Academy & Labs CLI configuration
-HTB_COOKIES="%s"
+	for _, v := range []string{s.Cookies, s.LabsToken, s.Lang, outDir} {
+		if strings.ContainsAny(v, "\r\n") {
+			return "", fmt.Errorf("configuration values must be single-line")
+		}
+	}
+	content := fmt.Sprintf(`HTB_COOKIES="%s"
 HTB_LABS_TOKEN="%s"
 HTB_LANG=%s
 HTB_LOCAL_IMAGES=%t
@@ -260,7 +278,26 @@ HTB_WORKERS=%d
 		workers,
 	)
 
-	if err := os.WriteFile(target, []byte(content), 0600); err != nil {
+	// Preserve unrelated assignments, comments and blank lines in explicit files.
+	var kept strings.Builder
+	raw, err := os.ReadFile(target)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if len(raw) == 0 {
+		kept.WriteString("# htbmd — HTB Academy & Labs CLI configuration\n")
+	}
+	for line := range strings.SplitAfterSeq(string(raw), "\n") {
+		key, _, found := strings.Cut(line, "=")
+		if !found || !isSetting(strings.TrimSpace(key)) {
+			kept.WriteString(line)
+		}
+	}
+	if kept.Len() > 0 && !strings.HasSuffix(kept.String(), "\n") {
+		kept.WriteByte('\n')
+	}
+	kept.WriteString(content)
+	if err := storage.WriteFile(target, []byte(kept.String())); err != nil {
 		return "", fmt.Errorf("could not write %s: %w", target, err)
 	}
 	return target, nil

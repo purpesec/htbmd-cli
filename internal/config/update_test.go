@@ -7,6 +7,9 @@ import (
 )
 
 func TestIsNewerVersionAndUpdateCheck(t *testing.T) {
+	if !IsNewerVersion("1.4.0", "v1.4.0-rc.1") || IsNewerVersion("1.4.0-rc.1", "1.4.0") || IsNewerVersion("1.4.0+build", "1.4.0") {
+		t.Fatal("incorrect prerelease or build metadata precedence")
+	}
 	if !IsNewerVersion("1.4.0", "1.3.1") {
 		t.Fatalf("expected 1.4.0 > 1.3.1")
 	}

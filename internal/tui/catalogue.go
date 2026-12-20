@@ -149,7 +149,7 @@ func (m *Model) applyCatalogue(msg catalogueLoadedMsg) tea.Cmd {
 		}
 	}
 	m.allModules, m.usedAuth, m.syncedOnce = msg.modules, msg.usedAuth, true
-	m.errMsg, m.statusMsg = "", ""
+	m.errMsg, m.statusMsg = "", msg.warning
 	m.rebuildCatalogueRows()
 	if m.screen == viewLoading {
 		m.screen = m.loadingTarget

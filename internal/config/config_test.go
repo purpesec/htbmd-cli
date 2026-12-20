@@ -3,9 +3,54 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestProjectEnvIsPreserved(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Chdir(t.TempDir())
+	s := Defaults()
+	s.LabsToken = "global-only"
+	if _, err := Save(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, original := range []string{"# Project\nOTHER=keep\n", "OTHER=keep\nHTB_WORKERS=6\n"} {
+		if err := os.WriteFile(".env", []byte(original), 0644); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded.Workers = 2
+		_, err = Save(loaded)
+		if (err != nil) != strings.Contains(original, "HTB_WORKERS") {
+			t.Fatalf("unexpected save result: %v", err)
+		}
+		if b, err := os.ReadFile(".env"); err != nil || string(b) != original {
+			t.Fatal("implicit .env was modified")
+		}
+	}
+	local, err := Load(".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.Workers = 4
+	if _, err := Save(local); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(".env")
+	if err != nil || !strings.Contains(string(b), "OTHER=keep\n") || !strings.Contains(string(b), "HTB_WORKERS=4\n") || strings.Contains(string(b), s.LabsToken) {
+		t.Fatal("explicit save did not preserve project configuration")
+	}
+	if info, err := os.Stat(".env"); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+		t.Fatal("saved configuration is not private")
+	}
+}
 
 func TestParseSessionCookies(t *testing.T) {
 	cookies, err := ParseSessionCookies("htb_academy_session=fixture==; XSRF-TOKEN=fixture%3D")

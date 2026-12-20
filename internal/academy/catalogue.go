@@ -49,6 +49,21 @@ type ModuleRef struct {
 	Slug       string
 }
 
+// UniqueRefs prevents workers writing the same module concurrently, even if
+// a batch lists an ID, its URL and a zero-padded equivalent.
+func UniqueRefs(refs []ModuleRef) []ModuleRef {
+	seen := make(map[string]bool, len(refs))
+	out := make([]ModuleRef, 0, len(refs))
+	for _, ref := range refs {
+		ref.ID = strings.TrimLeft(ref.ID, "0")
+		if !seen[ref.ID] {
+			seen[ref.ID] = true
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 type apiPaginationMeta struct {
 	CurrentPage int `json:"current_page"`
 	LastPage    int `json:"last_page"`
@@ -69,7 +84,7 @@ type apiModuleListItem struct {
 	Difficulty             FlexLabel    `json:"difficulty"`
 	State                  string       `json:"state"`
 	IsUnlocked             *bool        `json:"is_unlocked"`
-	CubesToUnlock          FlexInt      `json:"cubes_to_unlock"`
+	CubesToUnlock          cubePrice    `json:"cubes_to_unlock"`
 	Progress               FlexInt      `json:"progress"`
 	CompletedSectionsCount FlexInt      `json:"completed_sections_count"`
 	SectionsCount          FlexInt      `json:"sections_count"`
@@ -252,13 +267,15 @@ func FetchAuthenticatedCatalogueWithBase(client *http.Client, baseURL string) ([
 				continue
 			}
 			seen[item.ID] = true
-			cost := int(item.CubesToUnlock)
-			unlocked := !strings.EqualFold(item.State, "locked")
+			state := strings.TrimSpace(item.State)
+			unlocked := state != "" && !strings.EqualFold(state, "locked")
 			if item.IsUnlocked != nil {
 				unlocked = *item.IsUnlocked
+				if !unlocked {
+					state = "locked"
+				}
 			}
-			state := strings.TrimSpace(item.State)
-			if state == "" {
+			if state == "" && item.IsUnlocked != nil {
 				if unlocked {
 					state = "unlocked"
 				} else {
@@ -285,7 +302,7 @@ func FetchAuthenticatedCatalogueWithBase(client *http.Client, baseURL string) ([
 				Difficulty:        string(item.Difficulty),
 				State:             state,
 				Unlocked:          unlocked,
-				CostCubes:         &cost,
+				CostCubes:         item.CubesToUnlock.value,
 				Progress:          int(item.Progress),
 				CompletedSections: int(item.CompletedSectionsCount),
 				SectionsCount:     int(item.SectionsCount),
@@ -333,21 +350,25 @@ func AddPublicCosts(client *http.Client, modules []Module) error {
 	return nil
 }
 
-// LoadCatalogue tries authenticated /api/v2/modules first and falls back to public HTML.
-func LoadCatalogue(publicClient, authClient *http.Client, forcePublic, includePublicCosts bool) ([]Module, bool, error) {
+// LoadCatalogue reports nonfatal fallback and missing cost data separately.
+func LoadCatalogue(publicClient, authClient *http.Client, forcePublic, includePublicCosts bool) (modules []Module, usedAuth bool, warning string, err error) {
 	if !forcePublic && authClient != nil {
 		if mods, err := FetchAuthenticatedCatalogue(authClient); err == nil {
-			return mods, true, nil
+			return mods, true, "", nil
+		} else {
+			warning = fmt.Sprintf("Using public catalogue: %v", err)
 		}
 	}
 	mods, err := FetchPublicCatalogue(publicClient)
 	if err != nil {
-		return nil, false, err
+		return nil, false, warning, err
 	}
 	if includePublicCosts {
-		_ = AddPublicCosts(publicClient, mods)
+		if err := AddPublicCosts(publicClient, mods); err != nil {
+			warning = strings.TrimSpace(warning + " Missing public costs: " + err.Error())
+		}
 	}
-	return mods, false, nil
+	return mods, false, warning, nil
 }
 
 func SortByName(modules []Module) {
@@ -416,18 +437,11 @@ func fuzzySubsequence(haystack, query string) bool {
 	for _, term := range terms {
 		if !strings.Contains(haystack, term) {
 			// Check ordered character subsequence as fallback
-			hi := 0
+			remaining := haystack
 			matched := true
 			for _, tr := range term {
-				found := false
-				for hi < len(haystack) {
-					if rune(haystack[hi]) == tr {
-						hi++
-						found = true
-						break
-					}
-					hi++
-				}
+				var found bool
+				_, remaining, found = strings.Cut(remaining, string(tr))
 				if !found {
 					matched = false
 					break

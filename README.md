@@ -24,7 +24,7 @@ Herramienta **CLI / TUI multiplataforma** escrita en Go para **Hack The Box Acad
   1. `<Titulo>.md` + carpeta `images/` local.
   2. `<Titulo>-embedded.md` (autocontenido con imágenes Base64).
   3. `<Titulo>.pdf` (autodetección de `weasyprint`, `chromium`, `brave`, `google-chrome`, `wkhtmltopdf`, `pandoc` en Linux y `msedge.exe` / `chrome.exe` / `brave.exe` en Windows).
-- **Auto-desbloqueo seguro**: desbloquea automáticamente módulos gratuitos (`0 Cubes`) vía `/api/v2/csrf-cookie` + `/api/v2/modules/{id}/unlock` y **nunca** gasta tus Cubes en módulos de pago.
+- **Desbloqueo opcional**: desactivado por defecto. `-auto_unlock` solo permite solicitar el desbloqueo cuando Academy devuelve un precio entero explícito de `0 Cubes`. El precio final depende del servicio.
 
 ---
 
@@ -62,7 +62,7 @@ go build -o htbmd ./cmd/htbmd
 htbmd
 ```
 
-Si es tu primera ejecución (sin `.env` configurado), abrirá directamente el editor de configuración para pegar tu cookie `htb_academy_session`.
+En la primera ejecución el menú destaca `[1]` para iniciar sesión. Para introducir la cookie manualmente, abre `[4] Configuración` y elige `[2]`. El token de Labs se edita con `[9]`.
 
 | Atajo | Acción |
 |---|---|
@@ -73,7 +73,7 @@ Si es tu primera ejecución (sin `.env` configurado), abrirá directamente el ed
 | `Ctrl-T` | Ver dashboard de progreso **Academy / Labs** |
 | `Ctrl-E` | Abrir editor de configuración (`.env`) |
 | `Ctrl-G` | Alternar vista agrupada por área / lista plana |
-| `Ctrl-O` | Alternar solo módulos disponibles (`OPEN` / `FREE`) |
+| `Ctrl-F` | Alternar filtros de estado: disponibles, pendientes, en curso, favoritos y locales |
 | `Ctrl-R` | Recargar catálogo desde HTB Academy |
 | `Esc` / `Ctrl-C` | Volver / salir |
 
@@ -89,6 +89,9 @@ htb2md -config
 # Exportar un módulo por ID, nombre o URL
 htbmd -m 19
 htbmd -m "Network Enumeration with Nmap"
+
+# Permitir desbloqueo de módulos con coste confirmado de cero solo en esta ejecución
+htbmd -m 19 -auto_unlock
 
 # Descargar un área completa o todas
 htbmd -download_area Offensive -workers 4
@@ -118,7 +121,7 @@ htbmd -batch_file modules.txt
 
 ## Configuración (`.env`)
 
-`htbmd` busca configuración en `./.env` (carpeta actual) o en `~/.config/htbacademy2md/.env`. Puedes crearla interactivamente con `htbmd -config` o copiando `.env.example`:
+La configuración privada se guarda en `~/.config/htbacademy2md/.env`. Puedes crearla con `htbmd -config`. Si `./.env` contiene ajustes de HTB, se aplican como preferencias locales de solo lectura. Para editar ese archivo expresamente usa `htbmd -env .env -config` (o `htbmd -env .env -login`). Esta opción solo lee el archivo indicado y preserva las claves ajenas a HTB. Importar una cookie desde otro archivo no cambia el destino de escritura.
 
 ```env
 HTB_COOKIES="htb_academy_session=TU_VALOR; XSRF-TOKEN=TU_VALOR"
@@ -132,6 +135,12 @@ HTB_WORKERS=3
 ```
 
 > **Tip**: para generar PDF y usar el login automático en Windows basta con tener **Microsoft Edge, Google Chrome o Brave** instalado. En Linux/Kali puedes instalar `weasyprint` (`sudo apt install weasyprint`) o Chromium/Brave.
+
+### Integridad de las exportaciones
+
+- La primera descarga conserva el nombre habitual. Otros idiomas del mismo módulo usan el sufijo `-<id>-<idioma>` y sus propias imágenes.
+- Si faltan textos o no se pueden guardar las imágenes solicitadas, la exportación informa del fallo. `-pdf=true` exige un PDF en la CLI; si el PDF solo está activado por configuración, un fallo del conversor genera un aviso.
+- El índice generado para Obsidian se llama `HTB-Academy-INDEX.md`. Solo incluye documentos de Academy identificados por su cabecera y nunca sustituye un `INDEX.md` personal.
 
 ---
 

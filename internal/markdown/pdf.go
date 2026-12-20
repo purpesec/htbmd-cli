@@ -179,7 +179,7 @@ func findHeadlessBrowser() (string, string) {
 
 // ConvertToPDF converts markdownContent into pdfPath using the best available local engine.
 func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, error) {
-	absPDF, err := filepath.Abs(pdfPath)
+	finalPDF, err := filepath.Abs(pdfPath)
 	if err != nil {
 		return "", err
 	}
@@ -188,6 +188,28 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 		return "", err
 	}
 
+	workDir, err := os.MkdirTemp(filepath.Dir(finalPDF), ".htb-render-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(workDir)
+	absPDF := filepath.Join(workDir, "result.pdf")
+	lastErr := ErrNoPDFEngine
+	render := func(bin string, args ...string) bool {
+		if err := os.Remove(absPDF); err != nil && !os.IsNotExist(err) {
+			lastErr = err
+			return false
+		}
+		if err := runCommandTimeout(120*time.Second, absDir, bin, args...); err != nil {
+			lastErr = err
+			return false
+		}
+		if !FileNonEmpty(absPDF) {
+			lastErr = fmt.Errorf("%s produced no PDF", filepath.Base(bin))
+			return false
+		}
+		return true
+	}
 	bodyHTML := renderMarkdownBodyHTML(markdownContent)
 	fullHTML := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="es">
@@ -218,8 +240,8 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 	}
 
 	if bin, err := exec.LookPath("weasyprint"); err == nil {
-		if err := runCommandTimeout(120*time.Second, absDir, bin, tmpHTML, absPDF); err == nil && FileNonEmpty(absPDF) {
-			return "weasyprint", nil
+		if render(bin, tmpHTML, absPDF) {
+			return "weasyprint", os.Rename(absPDF, finalPDF)
 		}
 	}
 
@@ -228,48 +250,51 @@ func ConvertToPDF(title, markdownContent, targetDir, pdfPath string) (string, er
 		args := []string{
 			"--headless",
 			"--disable-gpu",
-			"--allow-file-access-from-files",
+			"--user-data-dir=" + filepath.Join(workDir, "profile"),
 			"--print-to-pdf=" + absPDF,
 			"--print-to-pdf-no-header",
 		}
 		if runtime.GOOS != "windows" {
-			args = append(args, "--no-sandbox", "--disable-dev-shm-usage")
+			args = append(args, "--disable-dev-shm-usage")
 		}
 		args = append(args, fileURL)
-		if err := runCommandTimeout(120*time.Second, absDir, bin, args...); err == nil && FileNonEmpty(absPDF) {
-			return name, nil
+		if render(bin, args...) {
+			return name, os.Rename(absPDF, finalPDF)
 		}
 	}
 
 	if bin, err := exec.LookPath("wkhtmltopdf"); err == nil {
-		if err := runCommandTimeout(120*time.Second, absDir, bin,
-			"--quiet", "--enable-local-file-access", "--encoding", "utf-8", tmpHTML, absPDF,
-		); err == nil && FileNonEmpty(absPDF) {
-			return "wkhtmltopdf", nil
+		if render(bin, "--quiet", "--disable-local-file-access", "--allow", filepath.Join(absDir, "images"),
+			"--disable-javascript", "--encoding", "utf-8", tmpHTML, absPDF) {
+			return "wkhtmltopdf", os.Rename(absPDF, finalPDF)
 		}
 	}
 
 	if pandocBin, err := exec.LookPath("pandoc"); err == nil {
 		tmpMD, mdErr := os.CreateTemp(absDir, ".htb-pdf-*.md")
-		if mdErr == nil {
-			tmpMDPath := tmpMD.Name()
-			defer os.Remove(tmpMDPath)
-			_, _ = tmpMD.WriteString(markdownContent)
-			_ = tmpMD.Close()
-			for _, engine := range []string{"typst", "xelatex", "lualatex", "pdflatex"} {
-				if _, eErr := exec.LookPath(engine); eErr != nil {
-					continue
-				}
-				if err := runCommandTimeout(120*time.Second, absDir, pandocBin,
-					tmpMDPath, "-o", absPDF, "--from=gfm", "--pdf-engine="+engine, "--resource-path="+absDir,
-				); err == nil && FileNonEmpty(absPDF) {
-					return "pandoc+" + engine, nil
-				}
+		if mdErr != nil {
+			return "", mdErr
+		}
+		tmpMDPath := tmpMD.Name()
+		defer os.Remove(tmpMDPath)
+		if _, err := tmpMD.WriteString(StripFrontmatter(markdownContent)); err != nil {
+			tmpMD.Close()
+			return "", err
+		}
+		if err := tmpMD.Close(); err != nil {
+			return "", err
+		}
+		for _, engine := range []string{"typst", "xelatex", "lualatex", "pdflatex"} {
+			if _, eErr := exec.LookPath(engine); eErr != nil {
+				continue
+			}
+			if render(pandocBin, tmpMDPath, "-o", absPDF, "--from=gfm", "--pdf-engine="+engine, "--resource-path="+absDir) {
+				return "pandoc+" + engine, os.Rename(absPDF, finalPDF)
 			}
 		}
 	}
 
-	return "", ErrNoPDFEngine
+	return "", lastErr
 }
 
 func renderMarkdownBodyHTML(md string) string {
@@ -542,8 +567,9 @@ func renderInlineMarkdown(text string) string {
 	escaped := html.EscapeString(protected)
 	escaped = reBold.ReplaceAllString(escaped, "<strong>$1</strong>")
 	escaped = reItalic.ReplaceAllString(escaped, "<em>$1</em>")
-	for i, val := range placeholders {
-		escaped = strings.ReplaceAll(escaped, fmt.Sprintf("\x00CODE%d\x00", i), val)
+	// Links may contain earlier placeholders (e.g. inline code in the label).
+	for i := len(placeholders) - 1; i >= 0; i-- {
+		escaped = strings.ReplaceAll(escaped, fmt.Sprintf("\x00CODE%d\x00", i), placeholders[i])
 	}
 	return escaped
 }
