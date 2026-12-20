@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/config"
 	"github.com/purpesec/htbmd-cli/internal/markdown"
+	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
 type browserModel struct {
@@ -47,21 +47,15 @@ type browserRow struct {
 
 func (m Model) loadCatalogueCmd() tea.Cmd {
 	id := m.catalogueID
-	settings := m.settings
+	cookies := m.settings.Cookies
 	forcePublic := m.forcePublic
 	return func() tea.Msg {
-		pubClient := academy.NewPublicClient()
-		var authClient *http.Client
-		if !forcePublic && settings.Cookies != "" {
-			if c, err := academy.NewClient(settings.Cookies); err == nil {
-				authClient = c
-			}
+		result, err := service.LoadCatalogue(cookies, forcePublic, true)
+		msg := catalogueLoadedMsg{requestID: id, modules: result.Modules, usedAuth: result.UsedAuth, err: err}
+		if result.Warning != nil {
+			msg.warning = strings.ReplaceAll(result.Warning.Error(), "\n", " · ")
 		}
-		mods, usedAuth, warning, err := academy.LoadCatalogue(pubClient, authClient, forcePublic, true)
-		if !forcePublic && settings.Cookies != "" && authClient == nil {
-			warning = "Cookie inválida. Mostrando el catálogo público."
-		}
-		return catalogueLoadedMsg{requestID: id, modules: mods, usedAuth: usedAuth, warning: warning, err: err}
+		return msg
 	}
 }
 

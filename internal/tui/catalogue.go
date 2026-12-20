@@ -1,20 +1,16 @@
 package tui
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/markdown"
+	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
 func (m Model) catalogueSessionKey() string {
-	if m.forcePublic || m.settings.Cookies == "" {
-		return ""
-	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.settings.Cookies)))
+	return service.CatalogueSessionKey(m.settings.Cookies, m.forcePublic)
 }
 
 // Commands run concurrently in Bubble Tea, so an earlier refresh must not

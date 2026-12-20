@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/purpesec/htbmd-cli/internal/auth"
+	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
 func waitLoginEventCmd(ch <-chan loginEventMsg) tea.Cmd {
@@ -69,8 +70,7 @@ func (m Model) applyLogin(msg loginEventMsg) (tea.Model, tea.Cmd) {
 		m.homeNotice = notice
 		return m, nil
 	}
-	next := m.settings
-	next.Cookies, next.LabsToken = msg.result.AcademyCookies, msg.result.LabsToken
+	next := service.WithLogin(m.settings, msg.result)
 	if !m.persistSettings(next) {
 		m.homeNotice = m.cfgNotice
 		return m, nil

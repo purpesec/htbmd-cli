@@ -11,6 +11,7 @@ import (
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/config"
 	"github.com/purpesec/htbmd-cli/internal/markdown"
+	"github.com/purpesec/htbmd-cli/internal/service"
 	"github.com/purpesec/htbmd-cli/internal/tui"
 )
 
@@ -64,25 +65,23 @@ func runListPathsCLI(settings config.Settings, asJSON, asTSV bool) int {
 	return 0
 }
 
-func loadCatalogueCLI(pub, authClient *http.Client, forcePublic, costs bool) ([]academy.Module, bool, error) {
-	mods, usedAuth, warning, err := academy.LoadCatalogue(pub, authClient, forcePublic, costs)
-	if warning != "" {
-		fmt.Fprintln(os.Stderr, "Warning:", warning)
+func loadCatalogueCLI(pub, authClient *http.Client, forcePublic bool) ([]academy.Module, error) {
+	if forcePublic {
+		authClient = nil
 	}
-	return mods, usedAuth, err
+	result, err := service.FetchCatalogue(pub, authClient, false)
+	if result.Warning != nil {
+		fmt.Fprintln(os.Stderr, "Warning:", result.Warning)
+	}
+	return result.Modules, err
 }
 
 func runListOrFindCLI(settings config.Settings, query, area string, grouped, onlyAvail, forcePublic, includeCosts, asJSON, asTSV bool) int {
-	pubClient := academy.NewPublicClient()
-	var authClient *http.Client
-	if !forcePublic && strings.TrimSpace(settings.Cookies) != "" {
-		if c, err := academy.NewClient(settings.Cookies); err == nil {
-			authClient = c
-		} else {
-			fmt.Fprintln(os.Stderr, "Warning: using public catalogue:", err)
-		}
+	result, err := service.LoadCatalogue(settings.Cookies, forcePublic, includeCosts)
+	if result.Warning != nil {
+		fmt.Fprintln(os.Stderr, "Warning:", result.Warning)
 	}
-	mods, usedAuth, err := loadCatalogueCLI(pubClient, authClient, forcePublic, includeCosts)
+	mods, usedAuth := result.Modules, result.UsedAuth
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading catalogue: %v\n", err)
 		return 1

@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/purpesec/htbmd-cli/internal/academy"
 	"github.com/purpesec/htbmd-cli/internal/config"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 func (m Model) renderBrowser() string {

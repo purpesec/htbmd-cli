@@ -2,14 +2,14 @@ package tui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/purpesec/htbmd-cli/internal/academy"
-	"github.com/purpesec/htbmd-cli/internal/labs"
+	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
 type dashboardModel struct {
@@ -33,37 +33,26 @@ func (m Model) loadStatsCmd(mode string) tea.Cmd {
 	id := m.statsID
 	return func() tea.Msg {
 		var buf bytes.Buffer
-		wantAcad := mode == "academy" || mode == "all"
-		wantLabs := mode == "labs" || mode == "all"
-		gotAny := false
-
-		if wantAcad {
-			if settings.Cookies == "" {
-				fmt.Fprintln(&buf, "\n  [!] HTB Academy requires HTB_COOKIES. Press Ctrl-E -> [1] to configure.")
-			} else if client, err := academy.NewClient(settings.Cookies); err != nil {
-				fmt.Fprintf(&buf, "\n  [!] HTB Academy cookie error: %v\n", err)
-			} else if rep, err := academy.FetchProgress(client); err != nil {
-				fmt.Fprintf(&buf, "\n  [!] HTB Academy error: %v\n", err)
-			} else {
-				RenderAcademyDashboard(&buf, rep, settings.OutputDir)
-				gotAny = true
-			}
+		rep := service.LoadProgress(settings, mode)
+		switch {
+		case errors.Is(rep.AcademyErr, service.ErrMissingCookie):
+			fmt.Fprintln(&buf, "\n  [!] HTB Academy requires HTB_COOKIES. Press Ctrl-E -> [1] to configure.")
+		case rep.AcademyErr != nil:
+			fmt.Fprintf(&buf, "\n  [!] %v\n", rep.AcademyErr)
+		case rep.Academy != nil:
+			RenderAcademyDashboard(&buf, *rep.Academy, settings.OutputDir)
 		}
-		if wantLabs {
-			if settings.LabsToken == "" {
-				fmt.Fprintln(&buf, "\n  [!] HTB Labs requires HTB_LABS_TOKEN.")
-				fmt.Fprintln(&buf, "      1) Generate an App Token at: https://app.hackthebox.com/profile/settings")
-				fmt.Fprintln(&buf, "      2) Press [c] (or Ctrl-E -> [9]) to save your token in .env.")
-			} else if client, err := labs.NewClient(settings.LabsToken); err != nil {
-				fmt.Fprintf(&buf, "\n  [!] HTB Labs token error: %v\n", err)
-			} else if rep, err := labs.FetchProgress(client); err != nil {
-				fmt.Fprintf(&buf, "\n  [!] HTB Labs error: %v\n", err)
-			} else {
-				RenderLabsDashboard(&buf, rep)
-				gotAny = true
-			}
+		switch {
+		case errors.Is(rep.LabsErr, service.ErrMissingToken):
+			fmt.Fprintln(&buf, "\n  [!] HTB Labs requires HTB_LABS_TOKEN.")
+			fmt.Fprintln(&buf, "      1) Generate an App Token at: https://app.hackthebox.com/profile/settings")
+			fmt.Fprintln(&buf, "      2) Press [c] (or Ctrl-E -> [9]) to save your token in .env.")
+		case rep.LabsErr != nil:
+			fmt.Fprintf(&buf, "\n  [!] %v\n", rep.LabsErr)
+		case rep.Labs != nil:
+			RenderLabsDashboard(&buf, *rep.Labs)
 		}
-		if !gotAny && buf.Len() == 0 {
+		if buf.Len() == 0 {
 			return statsLoadedMsg{requestID: id, mode: mode, err: fmt.Errorf("no progress data available")}
 		}
 		return statsLoadedMsg{requestID: id, mode: mode, content: buf.String()}

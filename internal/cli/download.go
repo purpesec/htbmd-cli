@@ -18,7 +18,7 @@ import (
 func runSingleModuleCLI(pubClient, authClient *http.Client, target string, opts academy.ExportOptions) int {
 	var preloaded []academy.Module
 	if !academy.PositiveID(strings.TrimSpace(target)) && !strings.Contains(target, "://") {
-		if mods, _, err := loadCatalogueCLI(pubClient, authClient, false, false); err == nil {
+		if mods, err := loadCatalogueCLI(pubClient, authClient, false); err == nil {
 			preloaded = mods
 		} else {
 			fmt.Fprintln(os.Stderr, "Error loading catalogue:", err)
@@ -34,7 +34,7 @@ func runSingleModuleCLI(pubClient, authClient *http.Client, target string, opts 
 }
 
 func runDownloadAreaCLI(pubClient, authClient *http.Client, area string, forcePublic bool, opts academy.ExportOptions, workers int) int {
-	mods, _, err := loadCatalogueCLI(pubClient, authClient, forcePublic, false)
+	mods, err := loadCatalogueCLI(pubClient, authClient, forcePublic)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading catalogue: %v\n", err)
 		return 1
@@ -71,7 +71,7 @@ func runDownloadPathCLI(pubClient, authClient *http.Client, query string, opts a
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 1
 	}
-	mods, _, err := loadCatalogueCLI(pubClient, authClient, false, false)
+	mods, err := loadCatalogueCLI(pubClient, authClient, false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading catalogue: %v\n", err)
 		return 1
@@ -127,7 +127,7 @@ func runBatchCLI(pubClient, authClient *http.Client, batchCSV, batchFile string,
 		}
 	}
 	if needCat {
-		if mods, _, err := loadCatalogueCLI(pubClient, authClient, false, false); err == nil {
+		if mods, err := loadCatalogueCLI(pubClient, authClient, false); err == nil {
 			preloaded = mods
 		} else {
 			fmt.Fprintln(os.Stderr, "Error loading catalogue:", err)

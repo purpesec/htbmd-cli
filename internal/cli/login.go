@@ -9,6 +9,7 @@ import (
 
 	"github.com/purpesec/htbmd-cli/internal/auth"
 	"github.com/purpesec/htbmd-cli/internal/config"
+	"github.com/purpesec/htbmd-cli/internal/service"
 )
 
 func runBrowserLoginCLI(settings config.Settings) int {
@@ -25,9 +26,7 @@ func runBrowserLoginCLI(settings config.Settings) int {
 		return 1
 	}
 
-	settings.Cookies = res.AcademyCookies
-	settings.LabsToken = res.LabsToken
-	savedPath, err := config.Save(settings)
+	savedPath, err := config.Save(service.WithLogin(settings, res))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[!] Could not save config: %v\n", err)
 		return 1
