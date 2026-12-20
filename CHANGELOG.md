@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.5.0] - 2026-12-20
+
+### Added
+- Responsive TUI from 40×12 with mouse navigation, contextual shortcuts, catalogue help (`?`) and explicit session/export indicators.
+- SSH login guidance with copyable HTB links when no graphical session is available.
+- Offline export and local-scan benchmarks, shared batch concurrency checks and GitHub/npm release notes.
+
+### Fixed
+- Protected personal files and indexes, validated export integrity, reset stale session state and preserved previous PDFs on renderer failure.
+- Corrected PDFs: proper Markdown headings and rules, clean pagination without temporary file URLs, and embedded images with fewer copies.
+- Delimited PTY/peer sessions, HTTP status errors, SemVer comparisons, catalogue fallback diagnostics and CLI batch cancellation/reporting.
+- Safer configuration edits, atomic writes, session-specific caches and language-variant paths.
+
+### Changed
+- Shared catalogue, session, progress and export orchestration between CLI and TUI.
+- Bounded download concurrency and improved batch throughput with ordered rendering and lower memory use.
+
 ## [1.4.0] - 2026-12-09
 
 ### Added
