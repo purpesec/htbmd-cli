@@ -10,7 +10,7 @@ import (
 	"github.com/purpesec/htbmd-cli/internal/config"
 )
 
-func settingsModel(t *testing.T) Model {
+func newTestSettingsModel(t *testing.T) Model {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -20,7 +20,7 @@ func settingsModel(t *testing.T) Model {
 }
 
 func TestConfigCancelAndFailedSave(t *testing.T) {
-	m := settingsModel(t)
+	m := newTestSettingsModel(t)
 	m.settings.EnvPath = ".env"
 	if err := os.WriteFile(".env", []byte("OTHER=keep\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestConfigCancelAndFailedSave(t *testing.T) {
 }
 
 func TestStatsIgnoresObsoleteReplies(t *testing.T) {
-	m := settingsModel(t)
+	m := newTestSettingsModel(t)
 	got, _ := m.startStats("labs")
 	m = got.(Model)
 	for _, msg := range []statsLoadedMsg{
