@@ -112,6 +112,12 @@ func (m Model) updateConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if !m.persistSettings(next) {
 				return m, nil
 			}
+			if m.cfgEditingField == 2 {
+				m.cfgNotice = "Cookie guardada. Esc: volver al catálogo."
+				if m.returnScreen == viewHome {
+					m.cfgNotice = "Cookie guardada. Esc: volver al inicio."
+				}
+			}
 			m.closeConfigInput()
 			if changedDir {
 				m.localMap = nil

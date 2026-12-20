@@ -142,12 +142,7 @@ func (m Model) renderHome() string {
 	}
 	version := stDim.Render(appVersion+"  ·  ") + stPurple.Render("purpe")
 	lines = append(lines, edges(title, version, w))
-	academy, labs := "sin cookie", "sin token"
-	if m.forcePublic {
-		academy = "público"
-	} else if strings.TrimSpace(m.settings.Cookies) != "" {
-		academy = "con cookie"
-	}
+	academy, labs := m.academyStatus(), "sin token"
 	if strings.TrimSpace(m.settings.LabsToken) != "" {
 		labs = "con token"
 	}
@@ -201,12 +196,16 @@ func (m Model) renderHome() string {
 		notice = m.spin.View() + " " + stText.Render(m.cfgLoginStatus)
 		footer = shortcuts(w, "Esc Cancelar") + stDim.Render("   Continúa en el navegador")
 	case m.loginFallback:
-		hint := "No se pudo abrir el navegador. Abre este enlace en tu PC:"
+		hint := "El navegador no se abrió aquí. Iniciar sesión en tu PC no conecta la herramienta."
 		if w < lipgloss.Width(hint) {
-			hint = "Sin navegador. Abre el enlace en tu PC:"
+			hint = "El acceso en tu PC no conecta la app."
 		}
 		lines = append(lines, stYellow.Render(hint))
 		notice = stCyan.Underline(true).Render(auth.AcademyLoginURL)
+		footer = shortcuts(w, "[4] Configuración → [2] Cookie Academy", "Esc Salir")
+		if m.forcePublic {
+			footer = stYellow.Render("Modo público: reinicia sin -public.")
+		}
 	case m.homeNotice != "":
 		notice = stYellow.Render(m.homeNotice)
 	case m.latestVersion != "":
@@ -216,6 +215,24 @@ func (m Model) renderHome() string {
 	}
 	lines = append(lines, clip(notice, w), clip(footer, w))
 	return strings.Repeat("\n", l.top) + lipgloss.NewStyle().PaddingLeft(l.left).Render(strings.Join(lines, "\n"))
+}
+
+// A stored cookie or a cached catalogue alone cannot confirm a live session.
+func (m Model) academyStatus() string {
+	switch {
+	case m.forcePublic:
+		return "público"
+	case strings.TrimSpace(m.settings.Cookies) == "":
+		return "sin cookie"
+	case m.bgSyncing:
+		return "consultando"
+	case !m.syncedOnce || m.errMsg != "":
+		return "sin verificar"
+	case !m.usedAuth:
+		return "solo público"
+	default:
+		return "con sesión"
+	}
 }
 
 func (m Model) renderLoading() string {

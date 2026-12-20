@@ -66,7 +66,7 @@ En la primera ejecución el menú destaca `[1]` para iniciar sesión. Para intro
 
 **SSH sin escritorio gráfico:** pulsa `[1] Iniciar sesión`. Si el navegador no puede abrirse, verás la URL de [Academy](https://academy.hackthebox.com/login) debajo del menú de Inicio. Ábrela en tu PC. La sesión del navegador no se comparte automáticamente por SSH: para completar el acceso manual, abre `[4] Configuración` en el servidor y elige `[2]` para Academy o `[9]` para el token de [HTB Labs](https://app.hackthebox.com/profile/settings). Desde la CLI, `-login` muestra los enlaces y `-config` abre la configuración.
 
-La interfaz se adapta desde **40 columnas × 12 filas**. En terminales amplias, Inicio muestra el inventario local y el catálogo añade un panel de detalle. `›` indica la fila actual, `+` una selección y los corchetes la pestaña activa, incluso con `NO_COLOR=1`. El estado de las credenciales en Inicio indica si están configuradas; la sesión se comprueba al consultar HTB.
+La interfaz se adapta desde **40 columnas × 12 filas**. En terminales amplias, Inicio muestra el inventario local y el catálogo añade un panel de detalle. `›` indica la fila actual, `+` una selección y los corchetes la pestaña activa, incluso con `NO_COLOR=1`. Inicio muestra `Academy con sesión` tras cargar el catálogo autenticado. Una cookie guardada o un catálogo en caché no bastan para mostrar ese estado. Para actualizarlo, entra en Academy y pulsa `Ctrl-R`.
 
 En Academy puedes usar los números o hacer clic en las pestañas. En el catálogo, un clic selecciona una fila y un doble clic equivale a `Enter`. **Sobre el encabezado de un área, `Enter` exporta el área completa**, aunque haya filtros. Si has marcado módulos, la selección tiene prioridad.
 

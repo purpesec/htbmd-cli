@@ -149,7 +149,8 @@ func (m *Model) applyCatalogue(msg catalogueLoadedMsg) tea.Cmd {
 		return nil
 	}
 	if m.usedAuth && !msg.usedAuth {
-		m.statusMsg = "Progreso sin actualizar. Mostrando la ultima copia de tu sesion."
+		m.statusMsg = "Progreso sin actualizar. Mostrando la última copia de tu sesión."
+		m.errMsg = m.statusMsg
 		return nil
 	}
 	// A public entry uses its slug as key until the authenticated API supplies an ID.

@@ -42,17 +42,36 @@ func TestHeadlessLoginShowsLinkBelowHomeMenu(t *testing.T) {
 		}
 		out := m.View()
 		_, below, found := strings.Cut(out, "[0] Salir")
-		if !found || !strings.Contains(below, "en tu PC") || !strings.Contains(below, auth.AcademyLoginURL) {
+		if !found || !strings.Contains(below, "en tu PC no conecta") || !strings.Contains(below, auth.AcademyLoginURL) || !strings.Contains(below, "[2] Cookie Academy") {
 			t.Fatalf("missing fallback below the menu:\n%s", out)
 		}
 	}
 	small, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
-	if out := small.View(); !strings.Contains(out, auth.AcademyLoginURL) || lipgloss.Width(out) > 40 || lipgloss.Height(out) > 12 {
+	if out := small.View(); !strings.Contains(out, auth.AcademyLoginURL) || !strings.Contains(out, "[2] Cookie Academy") || lipgloss.Width(out) > 40 || lipgloss.Height(out) > 12 {
 		t.Fatalf("fallback does not fit 40×12:\n%s", out)
 	}
 	settings, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("4")})
 	if settings.(Model).screen != viewConfig || strings.Contains(settings.View(), auth.AcademyLoginURL) {
 		t.Fatal("settings should open separately, without the login banner")
+	}
+}
+
+func TestHomeSessionNeedsFreshAuthenticatedCatalogue(t *testing.T) {
+	m := catalogueTestModel(t)
+	m.settings.Cookies = "htb_academy_session=fixture"
+	m.usedAuth, m.bgSyncing = true, false // cached catalogue only
+	if strings.Contains(m.View(), "con sesión") {
+		t.Fatal("a cached catalogue cannot confirm an active session")
+	}
+	m.startCatalogueLoad()
+	m.applyCatalogue(catalogueLoadedMsg{requestID: m.catalogueID, usedAuth: true})
+	if !strings.Contains(m.View(), "con sesión") {
+		t.Fatal("authenticated catalogue did not update home")
+	}
+	m.startCatalogueLoad()
+	m.applyCatalogue(catalogueLoadedMsg{requestID: m.catalogueID, usedAuth: false})
+	if strings.Contains(m.View(), "con sesión") || !m.usedAuth {
+		t.Fatal("public fallback must keep the cache without presenting it as a live session")
 	}
 }
 
