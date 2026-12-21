@@ -27,7 +27,9 @@ htbmd -download_path CPTS
 htbmd -progress all
 ```
 
-En Windows, macOS o Linux con escritorio, `[1]` inicia sesión con HTB mediante SSO. En un servidor SSH sin entorno gráfico, pulsa `[1]` para ver el enlace o abre `[4] Configuración` para introducir tu cookie manualmente.
+En Windows, macOS o Linux con escritorio, 
+`[1]` inicia sesión con HTB mediante SSO. En un servidor SSH sin entorno gráfico, pulsa `[1]` para ver el enlace 
+o abre `[4] Configuración` para introducir tu cookie manualmente.
 
 ## Funcionalidades
 
